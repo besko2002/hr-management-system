@@ -8,11 +8,6 @@ import { describedBy } from '../components/describedBy';
 import { useHeroMotion } from '../lib/useHeroMotion';
 import { validateEmail } from '../lib/validation';
 
-/** Pointer must rest this long on the entrance button before the form eases in. */
-const HOVER_INTENT_MS = 650;
-/** Grace period before a hover-peek closes again after the pointer leaves. */
-const HIDE_DELAY_MS = 900;
-
 /** The only way in: there is no public registration, HR/ADMIN create accounts. */
 export function LoginPage(): JSX.Element {
   const { login, notice, clearNotice } = useAuth();
@@ -30,15 +25,10 @@ export function LoginPage(): JSX.Element {
   const [open, setOpen] = useState(false);
   const [focusRequest, setFocusRequest] = useState(0);
   const pinned = useRef(false);
-  const hideTimer = useRef<number | undefined>(undefined);
-  const hoverTimer = useRef<number | undefined>(undefined);
-  const zoneRef = useRef<HTMLDivElement>(null);
   const triggerRef = useRef<HTMLButtonElement>(null);
   const emailRef = useRef<HTMLInputElement>(null);
 
   function reveal(pin: boolean): void {
-    window.clearTimeout(hideTimer.current);
-    window.clearTimeout(hoverTimer.current);
     if (pin) {
       pinned.current = true;
     }
@@ -47,39 +37,13 @@ export function LoginPage(): JSX.Element {
     }
   }
 
-  function scheduleHide(): void {
-    if (pinned.current) {
-      return;
-    }
-    window.clearTimeout(hideTimer.current);
-    hideTimer.current = window.setTimeout(() => {
-      if (!pinned.current && !(zoneRef.current?.contains(document.activeElement) ?? false)) {
-        setOpen(false);
-      }
-    }, HIDE_DELAY_MS);
-  }
-
-  // Hover intent: the form only appears once the pointer has rested on the button for a moment, so
-  // sweeping the mouse across the page does not make it pop up.
-  function hoverIn(): void {
-    window.clearTimeout(hideTimer.current);
-    if (open) {
-      return;
-    }
-    window.clearTimeout(hoverTimer.current);
-    hoverTimer.current = window.setTimeout(() => {
-      reveal(false);
-    }, HOVER_INTENT_MS);
-  }
-
   function hoverOut(): void {
-    window.clearTimeout(hoverTimer.current);
-    scheduleHide();
+    if (!pinned.current) {
+      setOpen(false);
+    }
   }
 
   function hide(): void {
-    window.clearTimeout(hideTimer.current);
-    window.clearTimeout(hoverTimer.current);
     pinned.current = false;
     setOpen(false);
     triggerRef.current?.focus();
@@ -92,13 +56,6 @@ export function LoginPage(): JSX.Element {
       emailRef.current?.focus();
     }
   }, [open, focusRequest]);
-
-  useEffect(() => {
-    return () => {
-      window.clearTimeout(hideTimer.current);
-      window.clearTimeout(hoverTimer.current);
-    };
-  }, []);
 
   async function onSubmit(event: React.FormEvent<HTMLFormElement>): Promise<void> {
     event.preventDefault();
@@ -150,34 +107,13 @@ export function LoginPage(): JSX.Element {
             <br />
             <span className="auth-hero-accent">in one place.</span>
           </h2>
-          <p className="auth-hero-sub">
-            A workspace for employees, managers and HR, built around how your company is actually
-            organised.
-          </p>
-          <ul className="auth-features">
-            <li>
-              <span className="auth-feature-icon" aria-hidden="true">◈</span>
-              <span><strong>Org-aware access</strong>Managers see their whole team, never anyone&apos;s salary.</span>
-            </li>
-            <li>
-              <span className="auth-feature-icon" aria-hidden="true">✦</span>
-              <span><strong>Leave that adds up</strong>Balances, approvals and working days, handled for you.</span>
-            </li>
-            <li>
-              <span className="auth-feature-icon" aria-hidden="true">▤</span>
-              <span><strong>Attendance and payroll</strong>Clock in, review the month, download the payslip.</span>
-            </li>
-            <li>
-              <span className="auth-feature-icon" aria-hidden="true">◎</span>
-              <span><strong>Every change on record</strong>A full audit trail for sensitive data.</span>
-            </li>
-          </ul>
         </div>
 
         <div
           className="auth-zone"
-          ref={zoneRef}
-          onPointerEnter={hoverIn}
+          onPointerEnter={() => {
+            reveal(false);
+          }}
           onPointerLeave={hoverOut}
           onFocus={() => {
             reveal(true);
@@ -216,7 +152,6 @@ export function LoginPage(): JSX.Element {
             <span>Enter workspace</span>
             <span className="auth-open-arrow" aria-hidden="true">→</span>
           </button>
-          <p className="auth-open-hint">Hover or tap to reveal the form</p>
 
           <div id="auth-login-card" className="auth-card auth-card--login">
             <button type="button" className="auth-close" aria-label="Close form" onClick={hide}>
@@ -236,10 +171,6 @@ export function LoginPage(): JSX.Element {
               ))}
             </h1>
             <span className="auth-title-line" aria-hidden="true" />
-            <p className="auth-lead">
-              Use the work email your HR team registered. Accounts are created by HR — there is no
-              self-service sign-up.
-            </p>
 
             {notice !== null && (
               <Banner tone="info" onDismiss={clearNotice}>
@@ -299,7 +230,6 @@ export function LoginPage(): JSX.Element {
                 {busy ? 'Signing in…' : 'Sign in'}
               </button>
             </form>
-            <p className="auth-footnote">Need an account? Ask your HR team.</p>
           </div>
         </div>
       </section>

@@ -10,8 +10,11 @@ import com.example.hr.employee.EmployeeStatus;
 import com.example.hr.employee.dto.ChainMemberResponse;
 import com.example.hr.employee.dto.EmployeeProfile;
 import com.example.hr.employee.dto.OrgChartNode;
+import com.example.hr.employee.dto.PageResponse;
 import com.example.hr.employee.dto.TeamMemberResponse;
 import com.example.hr.security.CurrentEmployee;
+import org.springframework.data.domain.Page;
+import org.springframework.data.domain.PageRequest;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -97,33 +100,56 @@ public class HierarchyService {
     }
 
     /**
-     * The whole company as a nested tree, built from one recursive CTE and assembled in
-     * memory (no N+1). Roots are the employees without a manager.
+     * The root level of the org chart: the employees without a manager, each with the number of
+     * its direct reports. Bounded pagination ensures stability for organizations with large numbers of roots.
      */
     @Transactional(readOnly = true)
-    public List<OrgChartNode> orgChart() {
+    public PageResponse<OrgChartNode> orgChartRoots(int page, int size) {
         currentEmployee.require();
-        List<Object[]> rows = employees.findOrgChartRows();
+        int safePage = Math.max(0, page);
+        int safeSize = Math.min(Math.max(1, size), 200);
+        Page<Object[]> paged = employees.findOrgChartRootsPaged(PageRequest.of(safePage, safeSize));
+        return PageResponse.of(paged, HierarchyService::toNode);
+    }
 
-        Map<UUID, List<OrgChartNode>> childrenById = new LinkedHashMap<>();
-        Map<UUID, UUID> parentById = new LinkedHashMap<>();
-        Map<UUID, OrgChartNode> nodes = new LinkedHashMap<>();
-        for (Object[] row : rows) {
-            UUID id = (UUID) row[0];
-            List<OrgChartNode> children = new ArrayList<>();
-            childrenById.put(id, children);
-            nodes.put(id, new OrgChartNode(id, (String) row[1], (String) row[2], (String) row[3], (String) row[4],
-                    children));
-            parentById.put(id, (UUID) row[5]);
-        }
+    /** Direct unpaged root accessor for backward-compatibility with tests / internal queries. */
+    @Transactional(readOnly = true)
+    public List<OrgChartNode> orgChartRoots() {
+        return orgChartRoots(0, 50).content();
+    }
 
-        List<OrgChartNode> roots = new ArrayList<>();
-        for (Map.Entry<UUID, OrgChartNode> entry : nodes.entrySet()) {
-            UUID parentId = parentById.get(entry.getKey());
-            List<OrgChartNode> siblings = parentId == null ? roots : childrenById.get(parentId);
-            (siblings == null ? roots : siblings).add(entry.getValue());
-        }
-        return roots;
+    /**
+     * The direct reports of one employee, each with the number of its own direct reports.
+     *
+     * @param employeeId the manager whose reports are asked for
+     * @param page zero-based page index
+     * @param size page size (bounded between 1 and 200)
+     * @return the paginated direct reports, empty when the employee has none
+     */
+    @Transactional(readOnly = true)
+    public PageResponse<OrgChartNode> orgChartChildren(UUID employeeId, int page, int size) {
+        currentEmployee.require();
+        require(employeeId);
+        int safePage = Math.max(0, page);
+        int safeSize = Math.min(Math.max(1, size), 200);
+        Page<Object[]> paged = employees.findOrgChartChildrenPaged(employeeId, PageRequest.of(safePage, safeSize));
+        return PageResponse.of(paged, HierarchyService::toNode);
+    }
+
+    /** Direct unpaged children accessor for backward-compatibility with tests / internal queries. */
+    @Transactional(readOnly = true)
+    public List<OrgChartNode> orgChartChildren(UUID employeeId) {
+        return orgChartChildren(employeeId, 0, 50).content();
+    }
+
+    private static OrgChartNode toNode(Object[] row) {
+        return new OrgChartNode(
+                (UUID) row[0],
+                (String) row[1],
+                (String) row[2],
+                (String) row[3],
+                (String) row[4],
+                ((Number) row[5]).intValue());
     }
 
     private Employee require(UUID id) {

@@ -24,7 +24,7 @@ type AttendanceStatus =
 
 type DayKind = 'WORKING_DAY' | 'WEEKEND' | 'HOLIDAY';
 
-type AttendanceSource = 'SELF' | 'CORRECTION' | 'IMPORT';
+type AttendanceSource = 'SELF' | 'HR_CORRECTION';
 
 type PayrollRunStatus = 'DRAFT' | 'FINALIZED';
 
@@ -137,6 +137,15 @@ export interface PatchEmployeeRequest {
   salary?: number | null;
 }
 
+export interface ResetEmployeePasswordRequest {
+  reason: string;
+}
+
+export interface ResetEmployeePasswordResponse {
+  employeeId: string;
+  temporaryPassword: string;
+}
+
 export interface CreatedEmployeeResponse {
   employee: EmployeeRecord;
   temporaryPassword: string;
@@ -160,7 +169,8 @@ export interface OrgChartNode {
   fullName: string;
   jobTitle: string | null;
   departmentName: string | null;
-  children: OrgChartNode[];
+  /** How many direct reports this person has; their rows are fetched when the node is expanded. */
+  childCount: number;
 }
 
 export interface EmployeeQuery {
@@ -258,6 +268,12 @@ export interface HolidayRequestBody {
 }
 
 // ----------------------------------------------------------------- attendance
+
+export interface AttendanceSessionRequest {
+  checkIn: string;
+  checkOut: string | null;
+  reason: string;
+}
 
 export interface SessionResponse {
   id: string;
@@ -439,7 +455,6 @@ export interface PayslipResponse {
 export interface PayrollRunDetailResponse {
   run: PayrollRunResponse;
   totals: PayrollTotals;
-  payslips: PayslipResponse[];
 }
 
 export interface CreateRunBody {

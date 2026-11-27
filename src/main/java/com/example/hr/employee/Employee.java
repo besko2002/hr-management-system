@@ -95,6 +95,17 @@ public class Employee {
     @Column(name = "password_changed_at")
     private Instant passwordChangedAt;
 
+    /**
+     * Bumped on every password or role change and carried in the JWT. This is the reliable revocation
+     * signal: {@link #passwordChangedAt} only has second resolution (the JWT {@code iat} has
+     * none finer), so a token minted in the same second as a password change would survive a
+     * timestamp comparison - the version cannot, because it changes on every password change
+     * regardless of the clock.
+     */
+    @NotAudited
+    @Column(name = "token_version", nullable = false)
+    private int tokenVersion;
+
     @Column(name = "created_at", nullable = false)
     private Instant createdAt;
 
@@ -167,7 +178,10 @@ public class Employee {
     }
 
     public void changeRole(Role role) {
-        this.role = role;
+        if (this.role != role) {
+            this.role = role;
+            this.tokenVersion++;
+        }
     }
 
     public void changeHireDate(LocalDate hireDate) {
@@ -184,6 +198,20 @@ public class Employee {
         this.passwordHash = passwordHash;
         this.mustChangePassword = false;
         this.passwordChangedAt = Instant.now().truncatedTo(java.time.temporal.ChronoUnit.SECONDS);
+        // Every password change invalidates the tokens issued before it - including the ones
+        // issued in the same second, which the timestamp above cannot separate.
+        this.tokenVersion++;
+    }
+
+    /** HR recovery revokes existing tokens and requires replacement of the temporary password. */
+    public void resetPassword(String passwordHash) {
+        setPassword(passwordHash);
+        this.mustChangePassword = true;
+    }
+
+    /** The token version carried in tokens; bumped on every password or role change. */
+    public int getTokenVersion() {
+        return tokenVersion;
     }
 
     /** The manager's id without forcing the lazy association to load a full row. */

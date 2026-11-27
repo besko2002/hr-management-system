@@ -1,5 +1,7 @@
 package com.example.hr.common;
 
+import com.example.hr.auth.LoginThrottleUnavailableException;
+
 import jakarta.servlet.http.HttpServletRequest;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.dao.DataIntegrityViolationException;
@@ -50,6 +52,12 @@ public class GlobalExceptionHandler {
     @ExceptionHandler(TooManyRequestsException.class)
     public ResponseEntity<ApiError> handleTooManyRequests(TooManyRequestsException ex, HttpServletRequest request) {
         return build(HttpStatus.TOO_MANY_REQUESTS, ex.getMessage(), request);
+    }
+
+    @ExceptionHandler(LoginThrottleUnavailableException.class)
+    public ResponseEntity<ApiError> handleLoginThrottleUnavailable(
+            LoginThrottleUnavailableException ex, HttpServletRequest request) {
+        return build(HttpStatus.SERVICE_UNAVAILABLE, ex.getMessage(), request);
     }
 
     @ExceptionHandler(ForbiddenException.class)
@@ -127,6 +135,16 @@ public class GlobalExceptionHandler {
     public ResponseEntity<ApiError> handleOptimisticLock(ObjectOptimisticLockingFailureException ex,
                                                           HttpServletRequest request) {
         return build(HttpStatus.CONFLICT, "The record was modified concurrently; please retry", request);
+    }
+
+    @ExceptionHandler({
+            org.springframework.dao.PessimisticLockingFailureException.class,
+            jakarta.persistence.PessimisticLockException.class,
+            jakarta.persistence.LockTimeoutException.class
+    })
+    public ResponseEntity<ApiError> handlePessimisticLock(Exception ex, HttpServletRequest request) {
+        log.warn("Pessimistic lock or deadlock on {} {}: {}", request.getMethod(), request.getRequestURI(), ex.getMessage());
+        return build(HttpStatus.CONFLICT, "A concurrent update locked this record; please retry", request);
     }
 
     /** Catch-all: log the cause server-side, never leak internals to the client. */

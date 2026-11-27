@@ -5,6 +5,10 @@ import org.junit.jupiter.api.Test;
 import org.springframework.http.MediaType;
 import org.springframework.test.web.servlet.ResultActions;
 
+import java.nio.charset.StandardCharsets;
+import java.time.Instant;
+import java.time.temporal.ChronoUnit;
+import java.util.Base64;
 import java.util.Map;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -18,6 +22,26 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 class AuthIntegrationTest extends AbstractIntegrationTest {
 
     private static final String GENERIC = "Invalid email or password";
+
+    @org.springframework.beans.factory.annotation.Autowired
+    private org.springframework.security.oauth2.jwt.JwtEncoder tokenEncoder;
+
+    @Test
+    void aRealExpiredSignedTokenStillReturns401ForPasswordChange() throws Exception {
+        String admin = adminToken();
+        NewEmployee staff = createEmployee(admin, "Expired Change", Role.EMPLOYEE, null);
+        var claims = org.springframework.security.oauth2.jwt.JwtClaimsSet.builder()
+                .issuer("hr-management-system").subject(staff.id().toString())
+                .issuedAt(Instant.now().minusSeconds(7200)).expiresAt(Instant.now().minusSeconds(3600))
+                .claim("role", "EMPLOYEE").claim("ver", 0).build();
+        var signed = tokenEncoder.encode(org.springframework.security.oauth2.jwt.JwtEncoderParameters.from(
+                org.springframework.security.oauth2.jwt.JwsHeader.with(
+                        org.springframework.security.oauth2.jose.jws.MacAlgorithm.HS256).build(), claims));
+        mvc.perform(post("/api/auth/change-password").header("Authorization", bearer(signed.getTokenValue()))
+                .contentType(MediaType.APPLICATION_JSON).content(json.writeValueAsString(
+                        Map.of("currentPassword", staff.password(), "newPassword", "Recovered@2026"))))
+                .andExpect(status().isUnauthorized());
+    }
 
     @Test
     void theBootstrapAdminCanLogIn() throws Exception {
@@ -196,8 +220,99 @@ class AuthIntegrationTest extends AbstractIntegrationTest {
 
         getAs(old, "/api/employees/me")
                 .andExpect(status().isUnauthorized())
-                .andExpect(jsonPath("$.message").value("This token was issued before the last password change"));
+                .andExpect(jsonPath("$.message").value("Your account credentials or permissions changed; please sign in again"));
         getAs(login(staff.email(), "Rotated@2025"), "/api/employees/me").andExpect(status().isOk());
+    }
+
+    @Test
+    void aTokenIssuedInTheSameSecondAsThePasswordChangeIsRejectedToo() throws Exception {
+        // The gap this closes: the old check compared the JWT `iat` (one-second resolution)
+        // with password_changed_at, so a token minted in the SAME second as the password change
+        // was indistinguishable from one minted before it and kept working. The token version
+        // separates them, so no sleep is needed here - and the test proves it by checking that
+        // the token and the change really landed in the same second.
+        for (int attempt = 0; attempt < 10; attempt++) {
+            String admin = adminToken();
+            NewEmployee staff = createEmployee(admin, "Nina Second", Role.EMPLOYEE, null);
+            String old = login(staff.email(), staff.password());
+
+            mvc.perform(post("/api/auth/change-password").header("Authorization", bearer(old))
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content(json.writeValueAsString(
+                                    Map.of("currentPassword", staff.password(), "newPassword", "Rotated@2025"))))
+                    .andExpect(status().isOk());
+
+            Instant issuedAt = issuedAtOf(old);
+            Instant changedAt = jdbc.queryForObject(
+                    "select password_changed_at from employees where id = ?", Instant.class, staff.id());
+            if (!issuedAt.truncatedTo(ChronoUnit.SECONDS).equals(changedAt.truncatedTo(ChronoUnit.SECONDS))) {
+                // The two landed in different seconds: the old timestamp check would already
+                // have caught this, so retry until the interesting case is hit.
+                continue;
+            }
+
+            // Same second - and the old token is still rejected, because its version is one
+            // behind the employee's.
+            getAs(old, "/api/employees/me")
+                    .andExpect(status().isUnauthorized())
+                    .andExpect(jsonPath("$.message")
+                            .value("Your account credentials or permissions changed; please sign in again"));
+            // The token handed out by the change itself works.
+            getAs(login(staff.email(), "Rotated@2025"), "/api/employees/me").andExpect(status().isOk());
+            return;
+        }
+        throw new AssertionError("could not get the token issuance and the password change into the same second");
+    }
+
+    @Test
+    void theTokenCarriesTheTokenVersionAndThePasswordChangeBumpsIt() throws Exception {
+        String admin = adminToken();
+        NewEmployee staff = createEmployee(admin, "Vera Version", Role.EMPLOYEE, null);
+        String before = login(staff.email(), staff.password());
+
+        int versionBefore = tokenVersionOf(before);
+        Integer storedBefore = jdbc.queryForObject(
+                "select token_version from employees where id = ?", Integer.class, staff.id());
+        assertThat(storedBefore).isEqualTo(versionBefore);
+
+        // The change hands out the replacement token in the X-Access-Token header.
+        String fresh = mvc.perform(post("/api/auth/change-password").header("Authorization", bearer(before))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(json.writeValueAsString(
+                                Map.of("currentPassword", staff.password(), "newPassword", "Rotated@2025"))))
+                .andExpect(status().isOk())
+                .andReturn().getResponse().getHeader("X-Access-Token");
+        assertThat(fresh).isNotBlank();
+
+        Integer storedAfter = jdbc.queryForObject(
+                "select token_version from employees where id = ?", Integer.class, staff.id());
+        assertThat(storedAfter).isEqualTo(versionBefore + 1);
+
+        // The token handed out by the change carries the incremented version ...
+        assertThat(tokenVersionOf(fresh)).isEqualTo(storedAfter);
+        // ... and it works on an authenticated endpoint.
+        getAs(fresh, "/api/employees/me").andExpect(status().isOk());
+        // The token from before the change cannot, even though it is still unexpired.
+        getAs(before, "/api/employees/me")
+                .andExpect(status().isUnauthorized())
+                .andExpect(jsonPath("$.message")
+                        .value("Your account credentials or permissions changed; please sign in again"));
+        // A fresh login carries the same version as the one the change handed out.
+        assertThat(tokenVersionOf(login(staff.email(), "Rotated@2025"))).isEqualTo(storedAfter);
+    }
+
+    /** The {@code iat} claim of a token, in seconds since the epoch. */
+    private Instant issuedAtOf(String token) throws Exception {
+        return Instant.ofEpochSecond(json.readTree(decodePayload(token)).path("iat").asLong());
+    }
+
+    /** The token version claim of a token. */
+    private int tokenVersionOf(String token) throws Exception {
+        return json.readTree(decodePayload(token)).path("ver").asInt();
+    }
+
+    private String decodePayload(String token) {
+        return new String(Base64.getUrlDecoder().decode(token.split("\\.")[1]), StandardCharsets.UTF_8);
     }
 
     @Test
@@ -271,8 +386,10 @@ class AuthIntegrationTest extends AbstractIntegrationTest {
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(json.writeValueAsString(
                                 Map.of("currentPassword", "definitely-wrong", "newPassword", "Another@2024"))))
-                .andExpect(status().isUnauthorized())
+                .andExpect(status().isBadRequest())
                 .andExpect(jsonPath("$.message").value("The current password is incorrect"));
+        // A recoverable input error does not revoke the session.
+        getAs(token, "/api/employees/me").andExpect(status().isOk());
     }
 
     @Test

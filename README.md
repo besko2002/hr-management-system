@@ -41,23 +41,77 @@ frontend. It covers the full employee lifecycle, and its value is in the busines
 A **React + TypeScript frontend** (`frontend/`) covers all three roles: employee self-service, manager approvals, and HR/admin
 tools (see [Frontend](#frontend)).
 
+## Module map
+
+The backend is a modular monolith under `src/main/java/com/example/hr/`; each package owns its
+entities, repositories and rules, and other packages use its services rather than its tables.
+
+| Package | Owns |
+| --- | --- |
+| `auth/`, `security/` | Login, JWT issuance/validation, forced password change, token revocation, login throttling, security events |
+| `employee/`, `department/`, `hierarchy/`, `access/` | Employee records, departments, the manager tree (recursive CTEs), and role/hierarchy access decisions |
+| `leave/` | Leave types, balances, request state machine, approval authority, holidays, calendar, monthly accrual |
+| `attendance/` | Check-in/out sessions, the pure daily calculator, corrections, team view and Excel export |
+| `payroll/` | `BigDecimal` pay calculation, monthly runs, payslip snapshots, PDF and Excel documents |
+| `audit/` | Envers revision actor, and the HR/ADMIN employee-history reader |
+| `report/` | Headcount, leave, payroll and attendance reports with Excel exports |
+| `common/`, `config/` | `ApiError` handling, password policy, OpenAPI configuration |
+
+The React frontend lives in `frontend/`; Flyway migrations are in `src/main/resources/db/migration/`.
+
 ## Run it
 
+### Native macOS (no Docker at runtime)
+
+See [the shared native setup guide](https://github.com/besko2002/projects/blob/ae475d9bad311088c5630f49c217e59ea7899ac4/NATIVE.md) for Java 21, PostgreSQL 16,
+private settings, and preserving existing data. From a checkout of the legacy projects repository, use:
+
 ```bash
-docker compose up -d --wait                                   # Postgres 16 on localhost:5437
+python3 scripts/native.py start hr
+python3 scripts/native.py stop hr
+```
+
+The UI remains at <http://localhost:5175>. Stop the Docker HR stack before using
+these same ports; keep its database volume as a rollback snapshot.
+
+### Docker alternatives
+
+Create your local environment file first (`.env.local` is git-ignored):
+
+```bash
+cp .env.example .env.local   # set DB_PASSWORD and JWT_SECRET; set HR_ADMIN_PASSWORD to seed an initial admin
+```
+
+Because Docker Compose by default looks for `.env` rather than `.env.local`, pass `--env-file .env.local` on Compose commands. You can verify the configuration without starting containers:
+
+```bash
+docker compose --env-file .env.local --profile app config --quiet
+```
+
+### Option A — Postgres in Docker, application from Maven
+
+```bash
+docker compose --env-file .env.local up -d --wait             # Postgres 16 on 127.0.0.1:5437
+set -a; . ./.env.local; set +a                                # export trusted local settings for Java
 JAVA_HOME=$(/usr/libexec/java_home -v 21) ./mvnw clean verify  # build + tests (Testcontainers)
 java -jar target/hr-management-system-0.0.1-SNAPSHOT.jar       # http://localhost:8091
 ```
 
-### Run the API in Docker
+### Option B — Run the full stack in Docker (API + Frontend + Postgres)
 
 ```bash
-# Postgres alone (default): already covered by `docker compose up -d --wait`
-# API + Postgres:
-cp .env.example .env.local   # set JWT_SECRET and HR_ADMIN_PASSWORD (both required, no defaults)
-docker compose --profile app up -d --build --wait
-# or build the image alone:
+docker compose --env-file .env.local --profile app up -d --build --wait
+# or build the API image alone:
 docker build -t hr-management-system:local .
+```
+
+For a local smoke check after Option B, confirm that the API and frontend respond:
+
+```bash
+curl -fsS http://localhost:8091/actuator/health
+curl -fsSI http://localhost:5175/
+# When finished, stop the containers without deleting the database volume:
+docker compose --env-file .env.local --profile app down
 ```
 
 - Swagger UI: <http://localhost:8091/swagger-ui.html> — disabled by default; set `SPRINGDOC_ENABLED=true`
@@ -65,24 +119,36 @@ docker build -t hr-management-system:local .
 - Health: <http://localhost:8091/actuator/health>
 - Configuration: every value in `application.yml` is env-overridable — see [.env.example](.env.example).
   The image does **not** bake in `JWT_SECRET` / passwords; pass them at runtime.
+- `DB_PASSWORD` is required with no default (`${DB_PASSWORD:?DB_PASSWORD must be set - see .env.example}`);
+  the application and the PostgreSQL container reject placeholder values ("hr", "postgres", etc.)
+  at startup; `docker compose config` only checks that the variable is present. Note that changing
+  `DB_PASSWORD` later does not alter the password inside an already initialized PostgreSQL volume
+  (`POSTGRES_PASSWORD` is only evaluated upon initial empty-directory creation). Do not delete or recreate
+  existing database volumes to avoid data loss.
 - `JWT_SECRET` is required (≥ 32 bytes); the app fails fast at startup without it.
 - On first start an ADMIN is seeded from `HR_ADMIN_EMAIL` (default `admin@hr.local`) / `HR_ADMIN_PASSWORD`
   (no default — nothing is seeded while it is unset) and only when no ADMIN exists. The seeded admin
   must change that password on first login.
 - Security: while `mustChangePassword` is set, every endpoint except `POST /api/auth/change-password` and
   `GET /api/employees/me` answers 403. Changing a password invalidates all tokens issued before it.
+  Changing a role also increments the token version: old tokens receive 401 with an explicit
+  “please sign in again” message. After signing in, promoted employees can use HR password reset;
+  demoted employees cannot. Saving the same role does not revoke a session.
   Failed logins are throttled in memory per e-mail + client IP (`LOGIN_MAX_FAILURES`, default 5, within
   `LOGIN_FAILURE_WINDOW`, default 15 min) with 429. Behind the nginx proxy the real client IP is used
   (`X-Forwarded-For`, trusted only from private-network proxies), so one visitor cannot lock another out.
   There is no public registration: HR/ADMIN create accounts.
-- CI: [`.github/workflows/ci.yml`](.github/workflows/ci.yml) runs `./mvnw -B verify` on Java 21.
+- CI: [`.github/workflows/ci.yml`](.github/workflows/ci.yml) runs the
+  backend `./mvnw -B verify` on Java 21, the frontend audits/lint/tests/build, and the Playwright browser tests
+  against an isolated Docker stack.
 
 ## API
 
 | Method | Path | Who |
 | --- | --- | --- |
 | POST | `/api/auth/login` | public |
-| POST | `/api/auth/change-password` | any authenticated user |
+| POST | `/api/auth/change-password` | any authenticated user; an incorrect current password returns 400 without ending the session |
+| POST | `/api/employees/{id}/reset-password` | HR, ADMIN — mandatory audit reason; generates a temporary password shown once, revokes existing tokens, forces a password change; no self-reset, HR cannot reset ADMIN |
 | GET | `/api/departments` | any authenticated user |
 | POST / PUT / DELETE | `/api/departments[/{id}]` | HR, ADMIN (delete → 409 while it has employees) |
 | POST | `/api/employees` | HR, ADMIN — returns the temporary password **once** |
@@ -95,7 +161,8 @@ docker build -t hr-management-system:local .
 | GET | `/api/employees/me/team` | direct reports |
 | GET | `/api/employees/me/team/all` | all descendants with their `depth` |
 | GET | `/api/employees/{id}/chain` | management chain upwards to the root |
-| GET | `/api/org-chart` | any authenticated user — nested company tree |
+| GET | `/api/org-chart` | any authenticated user — root level, paged (`page`, `size` ≤ 200), each node with its `childCount` |
+| GET | `/api/org-chart/{employeeId}/children` | any authenticated user — one employee's direct reports, paged the same way |
 
 ### Leave
 
@@ -123,6 +190,7 @@ docker build -t hr-management-system:local .
 | POST | `/api/attendance/check-in` | any ACTIVE employee, for themself — 409 if a session is already open today |
 | POST | `/api/attendance/check-out` | same — 409 when nothing is open today |
 | GET | `/api/attendance/me` | self — `from`, `to`, range ≤ **92 days**; days + totals |
+| GET | `/api/attendance/today` | self — today's range in the configured attendance time zone, independent of browser time zone |
 | GET | `/api/attendance/employees/{id}` | self, any ancestor manager, HR, ADMIN — anybody else 404; **never any pay** |
 | GET | `/api/attendance/team/today` | the caller's whole subtree (HR/ADMIN: everyone): in / late / absent / on leave |
 | POST | `/api/attendance/sessions/{id}/correct` | HR, ADMIN — `{checkIn, checkOut?, reason}`, reason **required** |
@@ -135,9 +203,10 @@ docker build -t hr-management-system:local .
 | --- | --- | --- |
 | POST | `/api/payroll/runs` | HR, ADMIN — `{year, month}`; **idempotent**, a second call is 409 |
 | GET | `/api/payroll/runs` | HR, ADMIN — paged, newest month first |
-| GET | `/api/payroll/runs/{id}` | HR, ADMIN — totals + every payslip |
-| POST | `/api/payroll/runs/{id}/recalculate` | HR, ADMIN — DRAFT only, replaces the payslips; 409 once FINALIZED |
-| POST | `/api/payroll/runs/{id}/finalize` | HR, ADMIN — locks the run forever |
+| GET | `/api/payroll/runs/{id}` | HR, ADMIN — the run and its totals |
+| GET | `/api/payroll/runs/{id}/payslips` | HR, ADMIN — the run's payslips, paged (`page`, `size` ≤ 200) |
+| POST | `/api/payroll/runs/{id}/recalculate` | HR, ADMIN — DRAFT only, replaces the payslips under a row lock; 409 once FINALIZED |
+| POST | `/api/payroll/runs/{id}/finalize` | HR, ADMIN — locks the run forever; serialized with recalculate/delete |
 | DELETE | `/api/payroll/runs/{id}` | HR, ADMIN — DRAFT only; 409 once FINALIZED |
 | GET | `/api/payroll/runs/{id}/export.xlsx` | HR, ADMIN — register with a `SUM()` totals row |
 | GET | `/api/payroll/payslips/me` | self — **FINALIZED runs only** |
@@ -337,7 +406,10 @@ invent hours. It is surfaced as `MISSING_CHECKOUT` on its own day and HR correct
 
 **The work day** is the check-in instant rendered in `app.attendance.zone` (default
 `Africa/Cairo`) and is stored on the row, so day queries and exports never depend on the
-server's default zone. Instants themselves are stored in UTC.
+server's default zone. Instants themselves are stored in UTC. The dashboard fetches the company's
+current day from `/api/attendance/today`, not the browser calendar, and refreshes on focus and once a minute.
+Worked time, overtime and abandoned-session age use elapsed instants across daylight-saving transitions;
+local clock fields are presentation only.
 
 **Per-day derivation** (all of it pure and unit-tested):
 
@@ -374,20 +446,25 @@ then deduct), and days outside the employment window (before the hire date, afte
 termination date) are not emitted either.
 
 **HR corrections** (`correct` an existing session, or add a missing one) always carry a
-**mandatory reason**, stamp `corrected_by` and flip `source` to `HR_CORRECTION`. Refused:
+**mandatory reason**, stamp `corrected_by` and flip `source` to `HR_CORRECTION`. HR opens an employee's
+**Manage attendance** screen to add a missing session or correct an existing one. Correction inputs
+explicitly use UTC to avoid ambiguity during repeated daylight-saving hours. Nobody repairs their own
+attendance; another HR/ADMIN must do it. Refused:
 
 | Rule | Status |
 | --- | --- |
 | `checkOut` at or before `checkIn` | 400 |
 | `checkIn` or `checkOut` in the future | 400 |
 | a session longer than 24 hours (exactly 24 h is fine) | 400 |
-| a session starting before the employee's hire date | 400 |
+| a session starting outside the employee's inclusive hire/termination date window | 400 |
 | overlap with another session **of the same employee** | 409 |
 | anybody who is not HR/ADMIN | 403 |
 
 Touching endpoints do **not** overlap (leaving at 13:00 and returning at 13:00 is legal),
 a correction ignores the row it is editing but not the others, and two employees may of
-course share an interval.
+course share an interval. All attendance writes serialize on the employee's database row. An open
+session reserves the remainder of its work day, so corrections cannot insert hours into it and later
+have checkout count those hours twice. Checkout revalidates overlaps too.
 
 Configuration (`app.attendance.*`), all env-overridable:
 
@@ -560,11 +637,13 @@ and days after leaving are not counted as absences.
 ## Known limitations
 
 - **Audit scope:** the trail covers *employee* data changes (who changed what, before/after, via Hibernate Envers).
-  There is no separate business-event log (e.g. "payroll run finalized", "export downloaded"), and no free-text
-  "reason" is stored with a change.
+  Payroll run creation and finalization are also captured (actor, state, timestamp) via the same Envers mechanism.
+  There is no separate business-event log (e.g. "export downloaded"), and no free-text "reason" is stored with a change.
 - **Payroll rates are illustrative** (insurance and tax brackets are configurable examples, not legal or tax advice).
 - Leave is whole days only (no half days); attendance check-in/out is by API, there is no device integration.
-- Login throttling is in memory, so it is per instance and resets on restart.
+- Login throttling is in memory by default (per instance, reset on restart). Set
+  `LOGIN_RATE_LIMIT_STORE=redis` to share it between instances; new sign-ins return HTTP 503 when Redis login checks are unavailable.
+- Full-stack capacity was measured at 5,000 employees; 20,000 remains unverified.
 - The frontend consumes the API as-is: it hides what a role cannot use, but the server is always the authority.
 - No dedicated mobile layout beyond a responsive sidebar; no i18n (English only).
 
@@ -573,7 +652,7 @@ and days after leaving are not counted as absences.
 React 18 + TypeScript + Vite, plain CSS (no UI library), served by nginx in Docker (it proxies `/api` to the backend).
 
 ```bash
-docker compose --profile app up -d --build      # backend + PostgreSQL + frontend  ->  http://localhost:5175
+docker compose --env-file .env.local --profile app up -d --build      # backend + PostgreSQL + frontend  ->  http://localhost:5175
 # development:  cd frontend && npm install && npm run dev      (proxies /api to :8091)
 ```
 
@@ -581,10 +660,18 @@ docker compose --profile app up -d --build      # backend + PostgreSQL + fronten
 |---|---|
 | Everyone | Dashboard (check in/out, balances), Leave requests, Attendance, own Payslips (PDF), Org chart, Profile |
 | Managers (anyone with reports) | My team, Approvals (approve / reject with note), Team calendar, Team today |
-| HR / ADMIN | Employees (search, filters), create/edit/terminate, set manager, audit tab, Departments, Holidays, Payroll runs (create, finalize, PDF/XLSX), Reports |
+| HR / ADMIN | Employees (search, filters), create/edit/terminate, set manager, audit tab, password recovery, employee attendance repair, Departments, Holidays, Payroll runs (create, finalize, PDF/XLSX), Reports |
 
 Rules enforced in the UI (and by the API): the first login forces a password change; a temporary password is shown once;
 salary appears **only** when the API returns it, so managers never see their reports' pay.
+
+**Lost passwords:** HR/ADMIN verify the person's identity, open their employee record, and use **Reset
+password** with a mandatory audit reason. The generated password is returned once with `Cache-Control:
+no-store`, never logged or stored in plaintext, and must be securely shared before dismissing the dialog.
+Reset revokes every prior token and requires a password change on the next login. HR cannot reset ADMIN
+accounts, nobody resets their own account, and terminated accounts cannot be reset. An incorrect current
+password on the self-service change form returns a recoverable 400; a genuinely expired token still
+ends the session. Login throttling/lockout rules still apply.
 
 The sign-in page is a single animated page: the form stays hidden behind an **Enter workspace** button and appears
 on hover, click or keyboard focus (Escape closes it), with the *Sign in* title writing itself letter by letter.
@@ -594,16 +681,79 @@ on hover, click or keyboard focus (Escape closes it), with the *Sign in* title w
 ![Leave](docs/screenshots/employee-leave.png)
 ![Approvals](docs/screenshots/manager-approvals.png)
 ![Employees](docs/screenshots/hr-employees.png)
+![Attendance repair](docs/screenshots/hr-attendance-repair.png)
+![Password reset](docs/screenshots/hr-password-reset.png)
 ![Reports](docs/screenshots/hr-reports.png)
 
-The UI has a violet / pink / teal theme with motion throughout (page transitions, staggered cards, animated
-navigation, a cursor-following glow on cards, growing chart bars, modal and toast animations). Every animation
-switches off for visitors who enable *reduce motion* in their OS.
+The UI uses a warm-paper theme with bold outlines, offset shadows and yellow / blue / pink accents, plus motion
+(page transitions, staggered cards, growing chart bars, modal and toast animations). Every animation switches off
+for visitors who enable *reduce motion* in their OS. Org chart, manager search and payroll payslips load page by
+page, so large organisations stay responsive.
 
-Frontend tests: `cd frontend && npm test -- --run` (Vitest + Testing Library, fetch mocked). The full flow
-(forced password change, check-in, leave request, manager approval, salary hidden from the manager) was also driven
-through a real browser against the Docker stack.
+The screenshots above are regenerated from the running UI with fictional data only:
+`cd frontend && node scripts/capture-docs.mjs` (frontend running on :5175; no database is read).
+
+Frontend tests: `cd frontend && npm test -- --run` (Vitest + Testing Library, fetch mocked). Browser tests:
+`npm run e2e` drives sign-in, forced password change, check-in/out, leave request with manager approval,
+payroll create/recalculate/finalize, authorized password recovery, attendance repair, approvals pagination,
+and clocking from a different browser calendar day against a real backend and database. These tests create
+accounts and change payroll: run them against an isolated test stack, never a saved company database.
+
+### Native PostgreSQL backend tests (optional, no Docker)
+
+By default backend integration tests still use Testcontainers. For a native PostgreSQL 16 server, set
+`HR_TEST_DB_URL` to its **postgres maintenance database**, plus `HR_TEST_DB_USERNAME` and
+`HR_TEST_DB_PASSWORD` for a dedicated test-only role with `CREATEDB` (not a superuser or application role).
+Tests create uniquely named `hr_test_*` databases and drop them at JVM exit; they never reuse a supplied
+application database. Java 21 is required.
+
+```bash
+export HR_TEST_DB_URL=jdbc:postgresql://127.0.0.1:55432/postgres
+export HR_TEST_DB_USERNAME=hr_test_runner
+# Supply HR_TEST_DB_PASSWORD through your private environment; never commit it.
+SPRING_DATASOURCE_HIKARI_MINIMUMIDLE=1 ./mvnw -B test \
+  '-DargLine=-Xmx512m -Dspring.test.context.cache.maxSize=1' \
+  '-Dtest=*,!RedisLoginThrottleIntegrationTest'
+```
+
+The command excludes only the unchanged Redis-container suite; it does not prove Redis integration.
+Use the ordinary `./mvnw -B verify` with Docker to include that suite. Migration tests use a separate
+throwaway database from the API integration tests.
+
+### Frontend Dependency Audit & Security Status
+
+`npm audit` and `npm audit --omit=dev --audit-level=low` both report **0 vulnerabilities**. The
+last open development-tooling advisory ([GHSA-82fw-gwwq-j7x9](https://github.com/advisories/GHSA-82fw-gwwq-j7x9),
+Vitest's `@vitest/mocker` redirect-mock path traversal) is closed by the upgrade to **Vitest
+4.1.12**, and the temporary `@vitest/mocker` / `tinypool` overrides that papered over it are
+**gone** - the fixed versions are used directly.
+
+| Tooling | Version | Advisory | Status |
+|---|---|---|---|
+| Vitest (dev-only) | `^4.1.12` (4.1.12) | [GHSA-82fw-gwwq-j7x9](https://github.com/advisories/GHSA-82fw-gwwq-j7x9) (moderate, fixed in 4.1.11+) | Fixed - the runner is outside the affected range and no override is needed |
+| `minimatch` (dev-only) | overridden to `^11.0.8` | transitive advisories in older 3.x lines | Resolved by the override; production dependencies are unaffected |
+
+Recheck after every dependency change:
+
+```bash
+npm ci
+npm test -- --run
+npm run build
+npm run lint
+npm audit
+npm audit --omit=dev --audit-level=low
+```
 
 ## License
 
 [MIT](LICENSE)
+
+### Render portfolio deployment
+
+Create a Docker web service with the root directory left blank,
+Dockerfile path `Dockerfile.render`, port `8091`, and health check
+`/actuator/health`. The Render image serves the React frontend and API on the
+same HTTPS origin. Supply a JDBC `DB_URL`, `DB_USERNAME`, `DB_PASSWORD`, and a
+32-byte or longer `JWT_SECRET` in Render's environment settings. To bootstrap
+the first admin, set a private `HR_ADMIN_EMAIL` and `HR_ADMIN_PASSWORD`. Use
+only sample employee and payroll data for the public portfolio instance.

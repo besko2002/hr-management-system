@@ -44,23 +44,15 @@ describe('sign-in page: form revealed on hover or click', () => {
     expect(page()).toHaveClass('auth-page--one');
   });
 
-  it('opens on hover and closes shortly after the pointer leaves', async () => {
+  it('opens and closes immediately on pointer enter and leave', async () => {
     const user = setup();
     const trigger = await screen.findByRole('button', { name: /enter workspace/i });
 
     await user.hover(trigger);
-    expect(page()).not.toHaveClass('auth-page--open'); // not at once: hover intent
-    act(() => {
-      vi.advanceTimersByTime(700);
-    });
     expect(page()).toHaveClass('auth-page--open');
     expect(trigger).toHaveAttribute('aria-expanded', 'true');
 
     await user.unhover(trigger);
-    expect(page()).toHaveClass('auth-page--open'); // not instantly: there is a grace period
-    act(() => {
-      vi.advanceTimersByTime(1000);
-    });
     expect(page()).not.toHaveClass('auth-page--open');
   });
 
@@ -143,7 +135,7 @@ describe('sign-in page: form revealed on hover or click', () => {
       vi.advanceTimersByTime(700);
     });
     // the form pops up over the button, so the visitor's click lands on the card, not the button
-    await user.click(screen.getByText(/accounts are created by hr/i));
+    await user.click(screen.getByRole('heading', { name: 'Sign in' }));
     await user.unhover(trigger);
     act(() => {
       vi.advanceTimersByTime(1000);
@@ -152,23 +144,7 @@ describe('sign-in page: form revealed on hover or click', () => {
     expect(screen.getByLabelText(/^work email/i)).toHaveFocus();
   });
 
-  it('does not open when the pointer only sweeps across the button', async () => {
-    const user = setup();
-    const trigger = await screen.findByRole('button', { name: /enter workspace/i });
-
-    await user.hover(trigger);
-    act(() => {
-      vi.advanceTimersByTime(300); // less than the hover-intent delay
-    });
-    await user.unhover(trigger);
-    act(() => {
-      vi.advanceTimersByTime(2000);
-    });
-
-    expect(page()).not.toHaveClass('auth-page--open');
-  });
-
-  it('a click opens immediately, without waiting for the hover delay', async () => {
+  it('also opens immediately on click', async () => {
     const user = setup();
     await user.click(await screen.findByRole('button', { name: /enter workspace/i }));
     expect(page()).toHaveClass('auth-page--open');

@@ -7,8 +7,12 @@ target/
 *.iml
 .env
 .env.local
+.env.production
+.env.staging
 .env.*.local
 *.md
 PHASE4.md
 mvnw.cmd
 .DS_Store
+frontend/node_modules/
+frontend/dist/
