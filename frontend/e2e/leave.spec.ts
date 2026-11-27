@@ -30,23 +30,24 @@ test('an employee asks for leave and the real manager approves it', async ({ pag
   const employeeNewPassword = 'EmployeeRotated@2026';
   await completePasswordChange(page, employee.email, employee.password, employeeNewPassword);
 
-  // 3. Dynamic future dates: choose ~2 weeks ahead on weekdays
-  const now = new Date();
-  const futureStart = new Date(now.getTime() + 14 * 24 * 60 * 60 * 1000);
-  const dayOfWeek = futureStart.getDay();
-  if (dayOfWeek === 0) futureStart.setDate(futureStart.getDate() + 1); // Sunday -> Monday
-  if (dayOfWeek === 6) futureStart.setDate(futureStart.getDate() + 2); // Saturday -> Monday
-  const futureEnd = new Date(futureStart.getTime() + 24 * 60 * 60 * 1000);
-
-  const startStr = futureStart.toISOString().slice(0, 10);
-  const endStr = futureEnd.toISOString().slice(0, 10);
+  // Request one Wednesday to avoid the Friday–Saturday weekend and year boundaries.
+  const futureDay = new Date();
+  const daysUntilWednesday = (3 - futureDay.getUTCDay() + 7) % 7;
+  futureDay.setUTCDate(futureDay.getUTCDate() + 14 + daysUntilWednesday);
+  const leaveDate = futureDay.toISOString().slice(0, 10);
 
   // 4. Employee submits leave request (already signed in as employee after password change)
   await page.goto('/leave');
-  await page.getByLabel(/start date/i).fill(startStr);
-  await page.getByLabel(/end date/i).fill(endStr);
+  await page.getByLabel(/start date/i).fill(leaveDate);
+  await page.getByLabel(/end date/i).fill(leaveDate);
   await page.getByLabel(/reason/i).fill('E2E: planned vacation');
-  await page.getByRole('button', { name: /submit request/i }).click();
+  const [submission] = await Promise.all([
+    page.waitForResponse((response) =>
+      response.request().method() === 'POST' && new URL(response.url()).pathname === '/api/leave/requests',
+    ),
+    page.getByRole('button', { name: /submit request/i }).click(),
+  ]);
+  expect(submission.status(), await submission.text()).toBe(201);
   await expect(page.getByText(/filed:/i)).toBeVisible();
 
   // 5. Manager signs in and approves the request
