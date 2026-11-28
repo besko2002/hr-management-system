@@ -63,16 +63,23 @@ The React frontend lives in `frontend/`; Flyway migrations are in `src/main/reso
 
 ### Native macOS (no Docker at runtime)
 
-See [the shared native setup guide](https://github.com/besko2002/projects/blob/ae475d9bad311088c5630f49c217e59ea7899ac4/NATIVE.md) for Java 21, PostgreSQL 16,
-private settings, and preserving existing data. From a checkout of the legacy projects repository, use:
+Install JDK 21, PostgreSQL 16, and Node.js. In your local PostgreSQL server,
+create an `hr` database owned by a dedicated application role. Copy `.env.example`
+to `.env.local`, update `DB_URL` to your PostgreSQL port, set the database role and
+its password, and generate a local `JWT_SECRET`. Set `HR_ADMIN_PASSWORD` to
+bootstrap an administrator in an empty database.
+
+From this repository's root, start the backend:
 
 ```bash
-python3 scripts/native.py start hr
-python3 scripts/native.py stop hr
+set -a
+. ./.env.local
+set +a
+SERVER_ADDRESS=127.0.0.1 ./mvnw spring-boot:run
 ```
 
-The UI remains at <http://localhost:5175>. Stop the Docker HR stack before using
-these same ports; keep its database volume as a rollback snapshot.
+In a second terminal, run `cd frontend && npm ci && npm run dev`. The UI is at
+<http://localhost:5175> and proxies API requests to port 8091.
 
 ### Docker alternatives
 
