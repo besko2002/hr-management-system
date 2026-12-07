@@ -43,6 +43,8 @@ tools (see [Frontend](#frontend)).
 
 ## Module map
 
+See [architecture and domain rules](docs/architecture.md) for hierarchy access, leave, attendance, and payroll decisions.
+
 The backend is a modular monolith under `src/main/java/com/example/hr/`; each package owns its
 entities, repositories and rules, and other packages use its services rather than its tables.
 
