@@ -740,7 +740,7 @@ Vitest's `@vitest/mocker` redirect-mock path traversal) is closed by the upgrade
 | Tooling | Version | Advisory | Status |
 |---|---|---|---|
 | Vitest (dev-only) | `^4.1.12` (4.1.12) | [GHSA-82fw-gwwq-j7x9](https://github.com/advisories/GHSA-82fw-gwwq-j7x9) (moderate, fixed in 4.1.11+) | Fixed - the runner is outside the affected range and no override is needed |
-| `minimatch` (dev-only) | overridden to `^11.0.8` | transitive advisories in older 3.x lines | Resolved by the override; production dependencies are unaffected |
+| `minimatch` (dev-only) | overridden to `^11.0.10` (locked at 11.0.11) | [GHSA-3924-r96c-gp9w](https://github.com/advisories/GHSA-3924-r96c-gp9w), fixed in 11.0.10 | Updated the minimum safe version and lockfile; production dependencies are unaffected |
 
 Recheck after every dependency change:
 
