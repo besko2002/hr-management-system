@@ -1,5 +1,6 @@
 package com.example.hr.auth;
 
+import jakarta.servlet.http.HttpServletRequest;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.Size;
@@ -24,8 +25,8 @@ class EmployeePasswordResetController {
 
     @PostMapping("/api/employees/{id}/reset-password")
     ResponseEntity<EmployeePasswordResetService.PasswordReset> reset(
-            @PathVariable UUID id, @Valid @RequestBody ResetRequest request) {
+            @PathVariable UUID id, @Valid @RequestBody ResetRequest request, HttpServletRequest http) {
         return ResponseEntity.ok().cacheControl(CacheControl.noStore())
-                .body(service.reset(id, request.reason()));
+                .body(service.reset(id, request.reason(), http.getRemoteAddr()));
     }
 }

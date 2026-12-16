@@ -36,8 +36,16 @@ class AuthController {
     @PostMapping("/change-password")
     @Operation(summary = "Change your own password; clears the must-change-password flag. Every token issued "
             + "before the change stops working; a fresh one is returned in the X-Access-Token header")
-    ResponseEntity<AuthenticatedUser> changePassword(@Valid @RequestBody ChangePasswordRequest request) {
-        AuthService.PasswordChanged changed = auth.changePassword(request);
+    ResponseEntity<AuthenticatedUser> changePassword(@Valid @RequestBody ChangePasswordRequest request,
+                                                     HttpServletRequest http) {
+        AuthService.PasswordChanged changed = auth.changePassword(request, http.getRemoteAddr());
         return ResponseEntity.ok().header(ACCESS_TOKEN_HEADER, changed.accessToken()).body(changed.user());
+    }
+
+    @PostMapping("/logout")
+    @Operation(summary = "Server-side sign-out: increments tokenVersion so the current JWT is revoked immediately")
+    ResponseEntity<Void> logout(HttpServletRequest http) {
+        auth.logout(http.getRemoteAddr());
+        return ResponseEntity.noContent().build();
     }
 }

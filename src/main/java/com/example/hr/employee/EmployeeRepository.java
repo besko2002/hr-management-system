@@ -1,12 +1,19 @@
 package com.example.hr.employee;
 
+import jakarta.persistence.LockModeType;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
+import org.springframework.data.jpa.domain.Specification;
+import org.springframework.data.jpa.repository.EntityGraph;
 import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.JpaSpecificationExecutor;
+import org.springframework.data.jpa.repository.Lock;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
+import org.springframework.lang.Nullable;
 
+import java.time.LocalDate;
+import java.util.Collection;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
@@ -16,6 +23,46 @@ import java.util.UUID;
  * executed as one native query — never Java-side recursion, never N+1.
  */
 public interface EmployeeRepository extends JpaRepository<Employee, UUID>, JpaSpecificationExecutor<Employee> {
+
+    /**
+     * Fetches department and manager eagerly alongside paged employee listings to eliminate
+     * N+1 lazy lookups when mapping {@link com.example.hr.employee.dto.EmployeeResponse}.
+     */
+    @Override
+    @EntityGraph(attributePaths = {"department", "manager"})
+    Page<Employee> findAll(@Nullable Specification<Employee> spec, Pageable pageable);
+
+    /** Row-level write lock used to serialize concurrent hierarchy mutations cleanly. */
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
+    @Query("select e from Employee e where e.id = :id")
+    Optional<Employee> findByIdForUpdate(@Param("id") UUID id);
+
+    /** All employees with department join-fetched in employee-number order for streaming exports. */
+    @Query("select e from Employee e left join fetch e.department order by e.employeeNumber")
+    List<Employee> findAllWithDepartmentOrderByEmployeeNumber();
+
+    /**
+     * Active or recently-terminated employees relevant to a reporting period, with department
+     * join-fetched in a single query to avoid loading long-terminated rows or triggering N+1.
+     */
+    @Query("""
+            select e from Employee e
+              left join fetch e.department
+             where e.hireDate <= :periodEnd
+               and (e.status = com.example.hr.employee.EmployeeStatus.ACTIVE
+                    or e.terminatedAt is null
+                    or e.terminatedAt >= :periodStart)
+            """)
+    List<Employee> findRelevantForPeriodWithDepartment(@Param("periodStart") LocalDate periodStart,
+                                                       @Param("periodEnd") LocalDate periodEnd);
+
+    /** Active employee ids holding any of the given roles (used to route HR notifications). */
+    @Query("""
+            select e.id from Employee e
+             where e.status = com.example.hr.employee.EmployeeStatus.ACTIVE
+               and e.role in :roles
+            """)
+    List<UUID> findActiveIdsByRoleIn(@Param("roles") Collection<Role> roles);
 
     Optional<Employee> findByEmail(String email);
 

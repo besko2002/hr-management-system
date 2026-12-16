@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import { NavLink, Outlet, useLocation } from 'react-router';
+import { NotificationBell } from '../components/NotificationBell';
 import { useCardGlow } from '../lib/useCardGlow';
 import { canSeeTeamScreens, isHrOrAdmin } from '../auth/roles';
 import { useAuth } from '../auth/useAuth';
@@ -48,6 +49,7 @@ export function AppShell(): JSX.Element {
         { to: '/leave-overview', label: 'Leave overview' },
         { to: '/payroll', label: 'Payroll' },
         { to: '/reports', label: 'Reports' },
+        { to: '/security-events', label: 'Security events' },
       ]
     : [];
 
@@ -95,6 +97,7 @@ export function AppShell(): JSX.Element {
         </button>
         <p className="topbar-brand">HR Management System</p>
         <div className="topbar-user">
+          <NotificationBell />
           <span className="topbar-name">{user?.fullName ?? ''}</span>
           <span className="topbar-role">{role === null ? '' : humanizeEnum(role)}</span>
           <button type="button" className="button button-small" onClick={logout}>

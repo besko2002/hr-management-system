@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { api } from '../api/api';
 import { errorMessage } from '../api/ApiError';
 import type {
+  AnomalyReportResponse,
   AttendanceSummaryRow,
   HeadcountRow,
   LeaveSummaryRow,
@@ -10,6 +11,7 @@ import type {
 import { Banner } from '../components/Banner';
 import { BarChart, type BarDatum } from '../components/BarChart';
 import { Card, EmptyState, Loading, PageHeader } from '../components/states';
+import { StatusChip } from '../components/StatusChip';
 import { handleTabKeyDown } from '../components/tabKeyboard';
 import { useToast } from '../components/useToast';
 import { currentMonth, currentYear } from '../lib/dates';
@@ -180,6 +182,70 @@ function PayrollReport({ year }: { year: number }): JSX.Element {
   );
 }
 
+function AnomalyInsightsCard({ year, month }: { year: number; month: number }): JSX.Element {
+  const anomalies = useResource<AnomalyReportResponse>(
+    (signal) => api.attendanceAnomaliesReport(year, month, undefined, signal),
+    `report-anomalies-${String(year)}-${String(month)}`,
+  );
+
+  return (
+    <Card title={`Anomaly insights — ${monthName(month)} ${String(year)}`}>
+      <p className="muted">
+        Flags employees whose monthly overtime or absence count exceeds their department baseline
+        (z-score ≥ {anomalies.data?.zScoreThreshold ?? 2.0}σ).
+      </p>
+      {anomalies.loading && <Loading label="Computing department anomaly baselines…" />}
+      {anomalies.error !== null && <Banner>{anomalies.error}</Banner>}
+      {anomalies.data !== null && anomalies.data.anomalies.length === 0 && (
+        <EmptyState title="No statistical anomalies detected for this month." />
+      )}
+      {anomalies.data !== null && anomalies.data.anomalies.length > 0 && (
+        <table className="table spaced">
+          <caption>
+            Attendance anomalies {monthName(month)} {year}
+          </caption>
+          <thead>
+            <tr>
+              <th scope="col">Employee</th>
+              <th scope="col">Department</th>
+              <th scope="col">Metric</th>
+              <th scope="col">Observed</th>
+              <th scope="col">Dept mean</th>
+              <th scope="col">Z-score</th>
+              <th scope="col">Severity</th>
+            </tr>
+          </thead>
+          <tbody>
+            {anomalies.data.anomalies.map((flag) => (
+              <tr key={`${flag.employeeId}-${flag.metric}`}>
+                <th scope="row">
+                  {flag.employeeName} <span className="muted">({flag.employeeNumber})</span>
+                </th>
+                <td>{flag.department}</td>
+                <td>{humanizeEnum(flag.metric)}</td>
+                <td className="numeric">
+                  {flag.metric === 'OVERTIME_MINUTES'
+                    ? formatMinutes(Math.round(flag.value))
+                    : flag.value}
+                </td>
+                <td className="numeric">
+                  {flag.metric === 'OVERTIME_MINUTES'
+                    ? formatMinutes(Math.round(flag.departmentMean))
+                    : flag.departmentMean.toFixed(2)}
+                </td>
+                <td className="numeric">{flag.zScore.toFixed(2)}σ</td>
+                <td>
+                  <StatusChip status={flag.severity} />
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      )}
+    </Card>
+  );
+}
+
 function AttendanceReport({ year, month }: { year: number; month: number }): JSX.Element {
   const report = useResource<AttendanceSummaryRow[]>(
     (signal) => api.attendanceSummaryReport(year, month, signal),
@@ -192,41 +258,44 @@ function AttendanceReport({ year, month }: { year: number; month: number }): JSX
   }));
 
   return (
-    <Card title={`Attendance in ${monthName(month)} ${String(year)}`}>
-      {report.loading && <Loading label="Loading the attendance summary…" />}
-      {report.error !== null && <Banner>{report.error}</Banner>}
-      {report.data !== null &&
-        (report.data.length === 0 ? (
-          <EmptyState title="No attendance recorded for this month." />
-        ) : (
-          <>
-            <BarChart title="Absent days per department" data={data} unit="Absent days" />
-            <table className="table spaced">
-              <caption>
-                Attendance summary {monthName(month)} {year}
-              </caption>
-              <thead>
-                <tr>
-                  <th scope="col">Department</th>
-                  <th scope="col">Late days</th>
-                  <th scope="col">Absent days</th>
-                  <th scope="col">Overtime</th>
-                </tr>
-              </thead>
-              <tbody>
-                {report.data.map((row) => (
-                  <tr key={row.department}>
-                    <th scope="row">{row.department}</th>
-                    <td>{row.lateDays}</td>
-                    <td>{row.absentDays}</td>
-                    <td>{formatMinutes(row.overtimeMinutes)}</td>
+    <div className="stack">
+      <Card title={`Attendance in ${monthName(month)} ${String(year)}`}>
+        {report.loading && <Loading label="Loading the attendance summary…" />}
+        {report.error !== null && <Banner>{report.error}</Banner>}
+        {report.data !== null &&
+          (report.data.length === 0 ? (
+            <EmptyState title="No attendance recorded for this month." />
+          ) : (
+            <>
+              <BarChart title="Absent days per department" data={data} unit="Absent days" />
+              <table className="table spaced">
+                <caption>
+                  Attendance summary {monthName(month)} {year}
+                </caption>
+                <thead>
+                  <tr>
+                    <th scope="col">Department</th>
+                    <th scope="col">Late days</th>
+                    <th scope="col">Absent days</th>
+                    <th scope="col">Overtime</th>
                   </tr>
-                ))}
-              </tbody>
-            </table>
-          </>
-        ))}
-    </Card>
+                </thead>
+                <tbody>
+                  {report.data.map((row) => (
+                    <tr key={row.department}>
+                      <th scope="row">{row.department}</th>
+                      <td>{row.lateDays}</td>
+                      <td>{row.absentDays}</td>
+                      <td>{formatMinutes(row.overtimeMinutes)}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </>
+          ))}
+      </Card>
+      <AnomalyInsightsCard year={year} month={month} />
+    </div>
   );
 }
 

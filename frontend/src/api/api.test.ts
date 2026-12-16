@@ -247,4 +247,55 @@ describe('api client', () => {
 
     expect(mock.calls[0].url).toBe('/api/employees?page=0&size=20');
   });
+
+  it('calls logout without firing the session-expired handler on 401', async () => {
+    writeToken('stale-jwt');
+    const onUnauthorized = vi.fn();
+    setUnauthorizedHandler(onUnauthorized);
+    installFetchMock({
+      'POST /api/auth/logout': { status: 401, body: { status: 401, message: 'Revoked' } },
+    });
+
+    await expect(api.logout()).rejects.toMatchObject({ status: 401 });
+    expect(onUnauthorized).not.toHaveBeenCalled();
+  });
+
+  it('routes security events, notifications, payroll adjustments, carryover and anomalies cleanly', async () => {
+    const mock = installFetchMock({
+      'GET /api/audit/security-events': { body: { content: [], page: 0, size: 20, totalElements: 0, totalPages: 0 } },
+      'GET /api/notifications/unread-count': { body: { unreadCount: 3 } },
+      'PATCH /api/notifications/n-1/read': { body: { id: 'n-1' } },
+      'PATCH /api/notifications/read-all': { body: { updatedCount: 2 } },
+      'POST /api/payroll/adjustments': { body: { id: 'adj-1' } },
+      'DELETE /api/payroll/adjustments/adj-1': { status: 204 },
+      'POST /api/leaves/carry-over': { body: { fromYear: 2024, toYear: 2025, maxCarryOverDays: 5, employeesProcessed: 1, employeesCarriedOver: 1, totalDaysCarriedOver: 5 } },
+      'GET /api/reports/anomalies': { body: { year: 2025, month: 3, zScoreThreshold: 2, departments: [], anomalies: [] } },
+    });
+
+    await api.securityEvents({ type: 'LOGOUT', actor: 'nadia@hr.local', page: 0, size: 20 });
+    await api.unreadNotificationCount();
+    await api.markNotificationRead('n-1');
+    await api.markAllNotificationsRead();
+    await api.createPayrollAdjustment({
+      employeeId: 'emp-1',
+      year: 2025,
+      month: 3,
+      type: 'BONUS',
+      amount: 500,
+      reason: 'Spot bonus',
+    });
+    await api.deletePayrollAdjustment('adj-1');
+    await api.carryOverLeaveBalances({ fromYear: 2024, toYear: 2025, maxCarryOverDays: 5 });
+    await api.attendanceAnomaliesReport(2025, 3);
+
+    expect(mock.urlsFor('GET', '/api/audit/security-events')).toEqual([
+      '/api/audit/security-events?type=LOGOUT&actor=nadia%40hr.local&page=0&size=20',
+    ]);
+    expect(mock.callsTo('POST /api/payroll/adjustments')).toHaveLength(1);
+    expect(mock.callsTo('DELETE /api/payroll/adjustments/adj-1')).toHaveLength(1);
+    expect(mock.callsTo('POST /api/leaves/carry-over')).toHaveLength(1);
+    expect(mock.urlsFor('GET', '/api/reports/anomalies')).toEqual([
+      '/api/reports/anomalies?year=2025&month=3',
+    ]);
+  });
 });

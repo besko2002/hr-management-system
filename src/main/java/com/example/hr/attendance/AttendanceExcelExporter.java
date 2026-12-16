@@ -7,8 +7,7 @@ import org.apache.poi.ss.usermodel.CellStyle;
 import org.apache.poi.ss.usermodel.Font;
 import org.apache.poi.ss.usermodel.Row;
 import org.apache.poi.ss.usermodel.Sheet;
-import org.apache.poi.ss.usermodel.Workbook;
-import org.apache.poi.xssf.usermodel.XSSFWorkbook;
+import org.apache.poi.xssf.streaming.SXSSFWorkbook;
 import org.springframework.stereotype.Component;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -61,9 +60,9 @@ public class AttendanceExcelExporter {
         YearMonth period = YearMonth.of(year, month);
         LocalDate from = period.atDay(1);
         LocalDate to = period.atEndOfMonth();
-        Map<UUID, List<DailyAttendance>> derived = deriver.deriveAll(employees, from, to);
 
-        try (Workbook workbook = new XSSFWorkbook(); ByteArrayOutputStream out = new ByteArrayOutputStream()) {
+        SXSSFWorkbook workbook = new SXSSFWorkbook(100);
+        try (workbook; ByteArrayOutputStream out = new ByteArrayOutputStream()) {
             Sheet sheet = workbook.createSheet("Attendance " + period);
             CellStyle bold = workbook.createCellStyle();
             Font boldFont = workbook.createFont();
@@ -78,29 +77,34 @@ public class AttendanceExcelExporter {
             }
 
             int rowIndex = 1;
-            for (Employee employee : employees) {
-                for (DailyAttendance day : derived.getOrDefault(employee.getId(), List.of())) {
-                    Row row = sheet.createRow(rowIndex++);
-                    int column = 0;
-                    row.createCell(column++).setCellValue(employee.getEmployeeNumber());
-                    row.createCell(column++).setCellValue(employee.getFullName());
-                    row.createCell(column++).setCellValue(employee.getDepartment() == null
-                            ? "" : employee.getDepartment().getName());
-                    row.createCell(column++).setCellValue(day.day().toString());
-                    row.createCell(column++).setCellValue(day.day().getDayOfWeek().toString());
-                    row.createCell(column++).setCellValue(day.dayKind().name());
-                    row.createCell(column++).setCellValue(day.status().name());
-                    row.createCell(column++).setCellValue(day.leave().name());
-                    row.createCell(column++).setCellValue(day.firstIn() == null
-                            ? "" : day.firstIn().format(TIME));
-                    row.createCell(column++).setCellValue(day.lastOut() == null
-                            ? "" : day.lastOut().format(TIME));
-                    row.createCell(column++).setCellValue(day.sessionCount());
-                    row.createCell(column++).setCellValue(day.workedMinutes());
-                    row.createCell(column++).setCellValue(day.workedMinutes() / 60.0);
-                    row.createCell(column++).setCellValue(day.lateMinutes());
-                    row.createCell(column++).setCellValue(day.weekdayOvertimeMinutes());
-                    row.createCell(column).setCellValue(day.restDayMinutes());
+            int batchSize = 500;
+            for (int start = 0; start < employees.size(); start += batchSize) {
+                List<Employee> batch = employees.subList(start, Math.min(start + batchSize, employees.size()));
+                Map<UUID, List<DailyAttendance>> derived = deriver.deriveAll(batch, from, to);
+                for (Employee employee : batch) {
+                    for (DailyAttendance day : derived.getOrDefault(employee.getId(), List.of())) {
+                        Row row = sheet.createRow(rowIndex++);
+                        int column = 0;
+                        row.createCell(column++).setCellValue(employee.getEmployeeNumber());
+                        row.createCell(column++).setCellValue(employee.getFullName());
+                        row.createCell(column++).setCellValue(employee.getDepartment() == null
+                                ? "" : employee.getDepartment().getName());
+                        row.createCell(column++).setCellValue(day.day().toString());
+                        row.createCell(column++).setCellValue(day.day().getDayOfWeek().toString());
+                        row.createCell(column++).setCellValue(day.dayKind().name());
+                        row.createCell(column++).setCellValue(day.status().name());
+                        row.createCell(column++).setCellValue(day.leave().name());
+                        row.createCell(column++).setCellValue(day.firstIn() == null
+                                ? "" : day.firstIn().format(TIME));
+                        row.createCell(column++).setCellValue(day.lastOut() == null
+                                ? "" : day.lastOut().format(TIME));
+                        row.createCell(column++).setCellValue(day.sessionCount());
+                        row.createCell(column++).setCellValue(day.workedMinutes());
+                        row.createCell(column++).setCellValue(day.workedMinutes() / 60.0);
+                        row.createCell(column++).setCellValue(day.lateMinutes());
+                        row.createCell(column++).setCellValue(day.weekdayOvertimeMinutes());
+                        row.createCell(column).setCellValue(day.restDayMinutes());
+                    }
                 }
             }
             for (int i = 0; i < HEADERS.length; i++) {
@@ -110,6 +114,8 @@ public class AttendanceExcelExporter {
             return out.toByteArray();
         } catch (IOException ex) {
             throw new UncheckedIOException("Could not write the attendance workbook", ex);
+        } finally {
+            workbook.dispose();
         }
     }
 }

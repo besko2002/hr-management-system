@@ -68,4 +68,13 @@ class ReportController {
                                                             @RequestParam int month) {
         return reports.attendanceSummary(year, month);
     }
+
+    @GetMapping("/anomalies")
+    @Operation(summary = "Department overtime & absence z-score anomaly detection (HR/ADMIN)")
+    ReportDtos.AnomalyReportResponse anomalies(
+            @RequestParam int year,
+            @RequestParam int month,
+            @RequestParam(required = false, defaultValue = "2.0") Double threshold) {
+        return reports.anomalies(year, month, threshold);
+    }
 }

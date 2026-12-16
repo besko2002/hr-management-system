@@ -509,4 +509,44 @@ class PayrollCalculatorTest {
                 .map(TaxBracketCharge::tax)
                 .reduce(BigDecimal.ZERO, BigDecimal::add);
     }
+
+    // ------------------------------------------------------------------ variable adjustments
+
+    @Test
+    void bonusesAllowancesAndDeductionsAdjustGrossAndNetAccurately() {
+        List<PayrollAdjustmentItem> adjustments = List.of(
+                new PayrollAdjustmentItem(java.util.UUID.randomUUID(), PayrollAdjustmentType.BONUS,
+                        money("1000.00"), "Q1 performance bonus"),
+                new PayrollAdjustmentItem(java.util.UUID.randomUUID(), PayrollAdjustmentType.ALLOWANCE,
+                        money("500.00"), "Transport allowance"),
+                new PayrollAdjustmentItem(java.util.UUID.randomUUID(), PayrollAdjustmentType.DEDUCTION,
+                        money("300.00"), "Equipment recovery"));
+
+        PayrollResult withAdj = CALCULATOR.calculate(new PayrollInput(
+                money("10000.00"), 22, 22, 0, 0, 0, 0, 0, RATES, adjustments));
+        PayrollResult plain = CALCULATOR.calculate(
+                PayrollInput.plainMonth(money("10000.00"), 22, RATES));
+
+        assertThat(withAdj.adjustmentAdditions()).isEqualByComparingTo("1500.00");
+        assertThat(withAdj.adjustmentDeductions()).isEqualByComparingTo("300.00");
+        assertThat(withAdj.grossEarnings()).isEqualByComparingTo("11200.00");
+        // Insurance is still based on contractual base salary (10000 -> 1100).
+        assertThat(withAdj.insurance()).isEqualByComparingTo(plain.insurance());
+        assertThat(withAdj.netPay()).isGreaterThan(plain.netPay());
+        assertThat(withAdj.adjustments()).hasSize(3);
+    }
+
+    @Test
+    void emptyAdjustmentsKeepEveryFigureIdenticalToPlainMonth() {
+        PayrollResult plain = CALCULATOR.calculate(
+                PayrollInput.plainMonth(money("10000.00"), 22, RATES));
+        PayrollResult withEmpty = CALCULATOR.calculate(new PayrollInput(
+                money("10000.00"), 22, 22, 0, 0, 0, 0, 0, RATES, List.of()));
+
+        assertThat(withEmpty.adjustmentAdditions()).isEqualByComparingTo("0.00");
+        assertThat(withEmpty.adjustmentDeductions()).isEqualByComparingTo("0.00");
+        assertThat(withEmpty.grossEarnings()).isEqualByComparingTo(plain.grossEarnings());
+        assertThat(withEmpty.tax()).isEqualByComparingTo(plain.tax());
+        assertThat(withEmpty.netPay()).isEqualByComparingTo(plain.netPay());
+    }
 }

@@ -43,14 +43,18 @@
         }
     }
 
-    handle /actuator/* {
-        # Restrict actuator endpoints to private network or authenticated access if needed
+    # Expose only the public liveness/readiness health endpoint; block all other internal actuator endpoints
+    handle /actuator/health {
         reverse_proxy app:8091 {
             header_up X-Real-IP {remote_host}
             header_up X-Forwarded-For {remote_host}
             header_up X-Forwarded-Proto {scheme}
             header_up X-Forwarded-Host {host}
         }
+    }
+
+    handle /actuator/* {
+        respond "Forbidden" 403
     }
 
     # Frontend Single Page Application routing

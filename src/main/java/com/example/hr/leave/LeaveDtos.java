@@ -1,10 +1,14 @@
 package com.example.hr.leave;
 
 import com.fasterxml.jackson.annotation.JsonInclude;
+import jakarta.validation.constraints.DecimalMin;
+import jakarta.validation.constraints.Max;
+import jakarta.validation.constraints.Min;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Size;
 
+import java.math.BigDecimal;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.util.UUID;
@@ -103,5 +107,22 @@ public final class LeaveDtos {
             int employeesConsidered,
             int employeesCredited,
             int employeesAlreadyCredited) {
+    }
+
+    /** POST /api/leaves/carry-over */
+    public record CarryOverRequest(
+            @NotNull @Min(2000) @Max(2100) Integer fromYear,
+            @NotNull @Min(2000) @Max(2100) Integer toYear,
+            @NotNull @DecimalMin("0") BigDecimal maxCarryOverDays) {
+    }
+
+    /** Summary of a year-end ANNUAL leave carry-over run. */
+    public record CarryOverResponse(
+            int fromYear,
+            int toYear,
+            int maxCarryOverDays,
+            int employeesProcessed,
+            int employeesCarriedOver,
+            int totalDaysCarriedOver) {
     }
 }

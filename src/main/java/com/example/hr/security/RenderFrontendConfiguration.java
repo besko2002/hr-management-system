@@ -24,9 +24,10 @@ class RenderFrontendConfiguration implements WebMvcConfigurer {
     private static final List<String> PAGES = List.of(
             "/", "/login", "/change-password", "/leave", "/attendance", "/payslips",
             "/org-chart", "/profile", "/403", "/team", "/approvals", "/team/calendar",
-            "/team/today", "/employees", "/employees/new", "/employees/{id:[0-9]+}",
-            "/employees/{id:[0-9]+}/attendance", "/departments", "/holidays",
-            "/leave-overview", "/payroll", "/payroll/{runId:[0-9]+}", "/reports");
+            "/team/today", "/employees", "/employees/new", "/employees/{id:[0-9a-fA-F-]+}",
+            "/employees/{id:[0-9a-fA-F-]+}/attendance", "/departments", "/holidays",
+            "/leave-overview", "/payroll", "/payroll/{runId:[0-9a-fA-F-]+}", "/reports",
+            "/security-events");
 
     @Override
     public void addViewControllers(ViewControllerRegistry registry) {

@@ -36,11 +36,11 @@ public class PayrollExcelExporter {
             "Unpaid leave days", "Absent days", "Late minutes", "Overtime hours", "Holiday hours",
             "Base for period", "Overtime pay", "Holiday pay", "Unpaid leave deduction",
             "Absence deduction", "Gross earnings", "Insurable wage", "Insurance", "Taxable income",
-            "Tax", "Net pay"
+            "Tax", "Net pay", "Adjustments (additions)", "Adjustments (deductions)"
     };
 
     /** The money/number columns that the totals row sums. */
-    private static final int[] SUMMED = {3, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21};
+    private static final int[] SUMMED = {3, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23};
 
     private final PayrollService payroll;
 
@@ -109,7 +109,9 @@ public class PayrollExcelExporter {
                     amount(row, column++, slip.getInsurance(), money);
                     amount(row, column++, slip.getTaxableIncome(), money);
                     amount(row, column++, slip.getTax(), money);
-                    amount(row, column, slip.getNetPay(), money);
+                    amount(row, column++, slip.getNetPay(), money);
+                    amount(row, column++, slip.getAdjustmentAdditions(), money);
+                    amount(row, column, slip.getAdjustmentDeductions(), money);
                 }
                 if (batch.isLast() || batch.isEmpty()) {
                     break;

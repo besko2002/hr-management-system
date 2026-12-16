@@ -1,6 +1,7 @@
 import { ApiError, NETWORK_ERROR_MESSAGE, NETWORK_ERROR_STATUS, toApiError } from './ApiError';
 import { readToken, writeToken } from './token';
 import type {
+  AnomalyReportResponse,
   AttendanceRangeResponse,
   AttendanceSessionRequest,
   ResetEmployeePasswordRequest,
@@ -11,6 +12,7 @@ import type {
   ChangePasswordRequest,
   CreateEmployeeRequest,
   CreateLeaveRequestBody,
+  CreatePayrollAdjustmentRequest,
   CreateRunBody,
   CreatedEmployeeResponse,
   DepartmentRequest,
@@ -23,21 +25,29 @@ import type {
   HolidayResponse,
   LeaveBalanceResponse,
   LeaveCalendarEntry,
+  LeaveCarryOverRequest,
+  LeaveCarryOverResponse,
   LeaveRequestResponse,
   LeaveStatus,
   LeaveSummaryRow,
   LoginRequest,
   LoginResponse,
+  MarkAllReadResponse,
+  NotificationResponse,
   OrgChartNode,
   PageResponse,
   PatchEmployeeRequest,
+  PayrollAdjustmentResponse,
   PayrollRunDetailResponse,
   PayrollRunResponse,
   PayrollSummaryRow,
   PayslipResponse,
+  SecurityEventResponse,
+  SecurityEventType,
   SessionResponse,
   TeamMemberResponse,
   TeamTodayResponse,
+  UnreadCountResponse,
   UpdateEmployeeRequest,
 } from './types';
 
@@ -81,6 +91,8 @@ interface RequestOptions {
   json?: unknown;
   /** Set to false for /api/auth/login, the only public endpoint we call. */
   auth?: boolean;
+  /** Suppress global 401 session-expired banner (used by explicit logout). */
+  suppressAuthFailure?: boolean;
   signal?: AbortSignal;
 }
 
@@ -115,7 +127,7 @@ function authHeaders(auth: boolean, accept: string): Record<string, string> {
 }
 
 async function request<T>(path: string, options: RequestOptions = {}): Promise<T> {
-  const { method = 'GET', json, auth = true, signal } = options;
+  const { method = 'GET', json, auth = true, suppressAuthFailure = false, signal } = options;
   const headers = authHeaders(auth, 'application/json');
 
   let body: string | undefined;
@@ -136,7 +148,9 @@ async function request<T>(path: string, options: RequestOptions = {}): Promise<T
 
   if (!response.ok) {
     const error = toApiError(response.status, response.statusText, await readBody(response));
-    notifyAuthFailure(error, auth);
+    if (!suppressAuthFailure) {
+      notifyAuthFailure(error, auth);
+    }
     throw error;
   }
 
@@ -199,6 +213,9 @@ export const api = {
 
   changePassword: (payload: ChangePasswordRequest): Promise<AuthenticatedUser> =>
     request<AuthenticatedUser>('/api/auth/change-password', { method: 'POST', json: payload }),
+
+  logout: (): Promise<void> =>
+    request<void>('/api/auth/logout', { method: 'POST', suppressAuthFailure: true }),
 
   // ----------------------------------------------------------------- employees
   me: (signal?: AbortSignal): Promise<EmployeeRecord> =>
@@ -283,6 +300,39 @@ export const api = {
       { signal },
     ),
 
+  securityEvents: (
+    params: { type?: SecurityEventType; actor?: string; page?: number; size?: number },
+    signal?: AbortSignal,
+  ): Promise<PageResponse<SecurityEventResponse>> =>
+    request<PageResponse<SecurityEventResponse>>(
+      `/api/audit/security-events${query({
+        type: params.type,
+        actor: params.actor,
+        page: params.page,
+        size: params.size,
+      })}`,
+      { signal },
+    ),
+
+  // ----------------------------------------------------------------- notifications
+  notifications: (
+    page: number,
+    size: number,
+    signal?: AbortSignal,
+  ): Promise<PageResponse<NotificationResponse>> =>
+    request<PageResponse<NotificationResponse>>(`/api/notifications${query({ page, size })}`, {
+      signal,
+    }),
+
+  unreadNotificationCount: (signal?: AbortSignal): Promise<UnreadCountResponse> =>
+    request<UnreadCountResponse>('/api/notifications/unread-count', { signal }),
+
+  markNotificationRead: (id: string): Promise<NotificationResponse> =>
+    request<NotificationResponse>(`/api/notifications/${seg(id)}/read`, { method: 'PATCH' }),
+
+  markAllNotificationsRead: (): Promise<MarkAllReadResponse> =>
+    request<MarkAllReadResponse>('/api/notifications/read-all', { method: 'PATCH' }),
+
   // ----------------------------------------------------------------- departments
   listDepartments: (signal?: AbortSignal): Promise<DepartmentResponse[]> =>
     request<DepartmentResponse[]>('/api/departments', { signal }),
@@ -356,6 +406,9 @@ export const api = {
 
   deleteHoliday: (id: string): Promise<void> =>
     request<void>(`/api/leave/holidays/${seg(id)}`, { method: 'DELETE' }),
+
+  carryOverLeaveBalances: (payload: LeaveCarryOverRequest): Promise<LeaveCarryOverResponse> =>
+    request<LeaveCarryOverResponse>('/api/leaves/carry-over', { method: 'POST', json: payload }),
 
   // ----------------------------------------------------------------- attendance
   myAttendanceToday: (signal?: AbortSignal): Promise<AttendanceRangeResponse> =>
@@ -444,6 +497,25 @@ export const api = {
   payslipPdf: (payslipId: string): Promise<Blob> =>
     requestBlob(`/api/payroll/payslips/${seg(payslipId)}/pdf`),
 
+  listPayrollAdjustments: (
+    year: number,
+    month: number,
+    employeeId?: string,
+    signal?: AbortSignal,
+  ): Promise<PayrollAdjustmentResponse[]> =>
+    request<PayrollAdjustmentResponse[]>(
+      `/api/payroll/adjustments${query({ year, month, employeeId })}`,
+      { signal },
+    ),
+
+  createPayrollAdjustment: (
+    payload: CreatePayrollAdjustmentRequest,
+  ): Promise<PayrollAdjustmentResponse> =>
+    request<PayrollAdjustmentResponse>('/api/payroll/adjustments', { method: 'POST', json: payload }),
+
+  deletePayrollAdjustment: (id: string): Promise<void> =>
+    request<void>(`/api/payroll/adjustments/${seg(id)}`, { method: 'DELETE' }),
+
   // ----------------------------------------------------------------- reports
   headcountReport: (signal?: AbortSignal): Promise<HeadcountRow[]> =>
     request<HeadcountRow[]>('/api/reports/headcount', { signal }),
@@ -460,6 +532,16 @@ export const api = {
     signal?: AbortSignal,
   ): Promise<AttendanceSummaryRow[]> =>
     request<AttendanceSummaryRow[]>(`/api/reports/attendance-summary${query({ year, month })}`, {
+      signal,
+    }),
+
+  attendanceAnomaliesReport: (
+    year: number,
+    month: number,
+    threshold?: number,
+    signal?: AbortSignal,
+  ): Promise<AnomalyReportResponse> =>
+    request<AnomalyReportResponse>(`/api/reports/anomalies${query({ year, month, threshold })}`, {
       signal,
     }),
 

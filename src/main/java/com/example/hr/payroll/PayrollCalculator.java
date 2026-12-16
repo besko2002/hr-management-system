@@ -60,11 +60,25 @@ public final class PayrollCalculator {
                 BigDecimal.valueOf(input.unpaidLeaveDays()));
         BigDecimal absenceDeduction = Money.multiply(dailyRate, BigDecimal.valueOf(input.absentDays()));
 
+        BigDecimal adjustmentAdditions = Money.ZERO;
+        BigDecimal adjustmentDeductions = Money.ZERO;
+        for (PayrollAdjustmentItem item : input.adjustments()) {
+            if (item.type().isAddition()) {
+                adjustmentAdditions = adjustmentAdditions.add(item.amount());
+            } else {
+                adjustmentDeductions = adjustmentDeductions.add(item.amount());
+            }
+        }
+        adjustmentAdditions = Money.scaled(adjustmentAdditions);
+        adjustmentDeductions = Money.scaled(adjustmentDeductions);
+
         BigDecimal grossEarnings = Money.scaled(proratedBase
                 .add(overtimePay)
                 .add(holidayPay)
+                .add(adjustmentAdditions)
                 .subtract(unpaidLeaveDeduction)
-                .subtract(absenceDeduction));
+                .subtract(absenceDeduction)
+                .subtract(adjustmentDeductions));
 
         BigDecimal insurableWage = base.signum() == 0
                 ? Money.ZERO
@@ -87,9 +101,9 @@ public final class PayrollCalculator {
         return new PayrollResult(base, input.workingDaysInMonth(), input.payableWorkingDays(),
                 input.unpaidLeaveDays(), input.absentDays(), input.lateMinutes(), input.overtimeMinutes(),
                 input.holidayMinutes(), dailyRate, hourlyRate, overtimeHours, holidayHours, proratedBase,
-                overtimePay, holidayPay, unpaidLeaveDeduction, absenceDeduction, grossEarnings,
-                insurableWage, insurance, exemption, taxableIncome, tax, breakdown,
-                floored ? Money.ZERO : net, floored, rates);
+                overtimePay, holidayPay, adjustmentAdditions, unpaidLeaveDeduction, absenceDeduction,
+                adjustmentDeductions, grossEarnings, insurableWage, insurance, exemption, taxableIncome,
+                tax, breakdown, input.adjustments(), floored ? Money.ZERO : net, floored, rates);
     }
 
     /** A full month is paid exactly; anything shorter is scaled by the payable working days. */

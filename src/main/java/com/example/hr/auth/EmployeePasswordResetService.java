@@ -7,9 +7,12 @@ import com.example.hr.common.ResourceNotFoundException;
 import com.example.hr.employee.Employee;
 import com.example.hr.employee.EmployeeRepository;
 import com.example.hr.employee.TemporaryPasswordGenerator;
+import com.example.hr.notification.NotificationDtos.NotificationEvent;
+import com.example.hr.notification.NotificationType;
 import com.example.hr.security.CurrentEmployee;
 import com.example.hr.security.SecurityEvent;
 import jakarta.persistence.EntityManager;
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -25,16 +28,19 @@ public class EmployeePasswordResetService {
     private final TemporaryPasswordGenerator generator;
     private final PasswordEncoder encoder;
     private final EntityManager entityManager;
+    private final ApplicationEventPublisher events;
 
     EmployeePasswordResetService(EmployeeRepository employees, CurrentEmployee currentEmployee,
                                  EmployeeAccessPolicy access, TemporaryPasswordGenerator generator,
-                                 PasswordEncoder encoder, EntityManager entityManager) {
+                                 PasswordEncoder encoder, EntityManager entityManager,
+                                 ApplicationEventPublisher events) {
         this.employees = employees;
         this.currentEmployee = currentEmployee;
         this.access = access;
         this.generator = generator;
         this.encoder = encoder;
         this.entityManager = entityManager;
+        this.events = events;
     }
 
     public record PasswordReset(UUID employeeId, String temporaryPassword) {
@@ -43,6 +49,11 @@ public class EmployeePasswordResetService {
 
     @Transactional
     public PasswordReset reset(UUID id, String reason) {
+        return reset(id, reason, null);
+    }
+
+    @Transactional
+    public PasswordReset reset(UUID id, String reason, String clientIp) {
         Employee actor = currentEmployee.require();
         access.requireHrOrAdmin(actor, "reset passwords");
         Employee target = employees.findById(id)
@@ -63,7 +74,12 @@ public class EmployeePasswordResetService {
         // Atomic with the password update: a rolled-back reset must not leave a success audit.
         // Actor and target are recorded, never the credential or its hash.
         entityManager.persist(new SecurityEvent(SecurityEvent.Type.PASSWORD_CHANGED, target.getEmail(),
-                null, id, "Password reset by " + actor.getId() + "; reason: " + reason.trim(), Instant.now()));
+                clientIp, id, "Password reset by " + actor.getId() + "; reason: " + reason.trim(), Instant.now()));
+        events.publishEvent(new NotificationEvent(
+                target.getId(),
+                NotificationType.PASSWORD_RESET,
+                "Password reset by HR",
+                "An HR administrator reset your password. Please sign in with your temporary password and choose a new one."));
         return new PasswordReset(id, temporaryPassword);
     }
 }

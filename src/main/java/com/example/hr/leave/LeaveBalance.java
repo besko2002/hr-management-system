@@ -128,6 +128,14 @@ public class LeaveBalance {
         this.entitledDays += days;
     }
 
+    /** Sets the carried-over days from the prior year (idempotent on repeated year-end runs). */
+    public void applyCarryOver(int days) {
+        if (days < 0) {
+            throw new IllegalArgumentException("carriedOverDays must be >= 0 but was " + days);
+        }
+        this.carriedOverDays = days;
+    }
+
     private static void requirePositive(int days) {
         if (days < 1) {
             throw new IllegalArgumentException("days must be at least 1 but was " + days);

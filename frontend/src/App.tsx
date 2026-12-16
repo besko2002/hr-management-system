@@ -27,6 +27,7 @@ import { PayrollRunPage } from './pages/PayrollRunPage';
 import { PayslipsPage } from './pages/PayslipsPage';
 import { ProfilePage } from './pages/ProfilePage';
 import { ReportsPage } from './pages/ReportsPage';
+import { SecurityEventsPage } from './pages/SecurityEventsPage';
 import { TeamCalendarPage } from './pages/TeamCalendarPage';
 import { TeamPage } from './pages/TeamPage';
 import { TeamTodayPage } from './pages/TeamTodayPage';
@@ -74,6 +75,7 @@ export function App(): JSX.Element {
               <Route path="payroll" element={<PayrollPage />} />
               <Route path="payroll/:runId" element={<PayrollRunPage />} />
               <Route path="reports" element={<ReportsPage />} />
+              <Route path="security-events" element={<SecurityEventsPage />} />
             </Route>
 
             <Route path="*" element={<NotFoundPage />} />

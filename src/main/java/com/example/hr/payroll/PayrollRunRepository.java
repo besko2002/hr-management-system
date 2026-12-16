@@ -15,6 +15,8 @@ public interface PayrollRunRepository extends JpaRepository<PayrollRun, UUID> {
 
     boolean existsByYearAndMonth(int year, int month);
 
+    Optional<PayrollRun> findByYearAndMonth(int year, int month);
+
     Page<PayrollRun> findAllByOrderByYearDescMonthDesc(Pageable pageable);
 
     @Lock(LockModeType.PESSIMISTIC_WRITE)

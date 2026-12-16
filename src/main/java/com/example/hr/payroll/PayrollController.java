@@ -1,7 +1,9 @@
 package com.example.hr.payroll;
 
 import com.example.hr.employee.dto.PageResponse;
+import com.example.hr.payroll.PayrollDtos.CreateAdjustmentBody;
 import com.example.hr.payroll.PayrollDtos.CreateRunBody;
+import com.example.hr.payroll.PayrollDtos.PayrollAdjustmentResponse;
 import com.example.hr.payroll.PayrollDtos.PayrollRunDetailResponse;
 import com.example.hr.payroll.PayrollDtos.PayrollRunResponse;
 import com.example.hr.payroll.PayrollDtos.PayslipResponse;
@@ -31,13 +33,39 @@ import java.util.UUID;
 class PayrollController {
 
     private final PayrollService payroll;
+    private final PayrollAdjustmentService adjustments;
     private final PayslipPdfWriter pdf;
     private final PayrollExcelExporter excel;
 
-    PayrollController(PayrollService payroll, PayslipPdfWriter pdf, PayrollExcelExporter excel) {
+    PayrollController(PayrollService payroll, PayrollAdjustmentService adjustments,
+                      PayslipPdfWriter pdf, PayrollExcelExporter excel) {
         this.payroll = payroll;
+        this.adjustments = adjustments;
         this.pdf = pdf;
         this.excel = excel;
+    }
+
+    // ------------------------------------------------------------------ adjustments
+
+    @GetMapping("/adjustments")
+    @Operation(summary = "HR/ADMIN: list variable payroll adjustments for a month (optionally by employee)")
+    List<PayrollAdjustmentResponse> listAdjustments(@RequestParam int year,
+                                                    @RequestParam int month,
+                                                    @RequestParam(required = false) UUID employeeId) {
+        return adjustments.list(year, month, employeeId);
+    }
+
+    @PostMapping("/adjustments")
+    @Operation(summary = "HR/ADMIN: create a monthly bonus, allowance or deduction; 409 if the run is FINALIZED")
+    ResponseEntity<PayrollAdjustmentResponse> createAdjustment(@Valid @RequestBody CreateAdjustmentBody body) {
+        return ResponseEntity.status(HttpStatus.CREATED).body(adjustments.create(body));
+    }
+
+    @DeleteMapping("/adjustments/{id}")
+    @Operation(summary = "HR/ADMIN: delete an adjustment; 409 if the run for that month is FINALIZED")
+    ResponseEntity<Void> deleteAdjustment(@PathVariable UUID id) {
+        adjustments.delete(id);
+        return ResponseEntity.noContent().build();
     }
 
     // ------------------------------------------------------------------ runs

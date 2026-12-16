@@ -45,6 +45,7 @@ import java.util.UUID;
 public class ActiveEmployeeFilter extends OncePerRequestFilter {
 
     static final String CHANGE_PASSWORD = "/api/auth/change-password";
+    static final String LOGOUT = "/api/auth/logout";
     static final String CURRENT_USER = "/api/employees/me";
 
     private final EmployeeRepository employees;
@@ -108,6 +109,7 @@ public class ActiveEmployeeFilter extends OncePerRequestFilter {
         String path = request.getRequestURI().substring(request.getContextPath().length());
         String method = request.getMethod();
         return ("POST".equals(method) && CHANGE_PASSWORD.equals(path))
+                || ("POST".equals(method) && LOGOUT.equals(path))
                 || ("GET".equals(method) && CURRENT_USER.equals(path));
     }
 

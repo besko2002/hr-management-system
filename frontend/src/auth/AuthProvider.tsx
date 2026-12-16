@@ -145,6 +145,16 @@ export function AuthProvider({ children }: { children: ReactNode }): JSX.Element
   }, []);
 
   const logout = useCallback((): void => {
+    const current = readToken();
+    if (current !== null && current.length > 0) {
+      void api
+        .logout()
+        .catch(() => undefined)
+        .finally(() => {
+          clearSession(null);
+        });
+      return;
+    }
     clearSession(null);
   }, [clearSession]);
 

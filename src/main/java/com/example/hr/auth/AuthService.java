@@ -90,6 +90,12 @@ public class AuthService {
     /** Any authenticated user may change their own password; this clears mustChangePassword. */
     @Transactional
     public PasswordChanged changePassword(ChangePasswordRequest request) {
+        return changePassword(request, null);
+    }
+
+    /** Any authenticated user may change their own password; this clears mustChangePassword. */
+    @Transactional
+    public PasswordChanged changePassword(ChangePasswordRequest request, String clientIp) {
         Employee employee = currentEmployee.require();
         if (!passwordEncoder.matches(request.currentPassword(), employee.getPasswordHash())) {
             throw new BadRequestException("The current password is incorrect");
@@ -99,8 +105,22 @@ public class AuthService {
         }
         employee.setPassword(passwordEncoder.encode(request.newPassword()));
         Employee saved = employees.save(employee);
-        securityEvents.record(SecurityEvent.Type.PASSWORD_CHANGED, saved.getEmail(), null,
+        securityEvents.record(SecurityEvent.Type.PASSWORD_CHANGED, saved.getEmail(), clientIp,
                 saved.getId(), "Password changed");
         return new PasswordChanged(AuthenticatedUser.of(saved), jwt.issue(saved));
+    }
+
+    /**
+     * Server-side logout: bumps {@code tokenVersion} so the presented JWT (and any older tokens)
+     * is rejected immediately by {@link com.example.hr.security.ActiveEmployeeFilter}, and logs
+     * a {@link SecurityEvent.Type#LOGOUT} event.
+     */
+    @Transactional
+    public void logout(String clientIp) {
+        Employee employee = currentEmployee.require();
+        employee.revokeTokens();
+        employees.saveAndFlush(employee);
+        securityEvents.record(SecurityEvent.Type.LOGOUT, employee.getEmail(), clientIp,
+                employee.getId(), "Signed out");
     }
 }

@@ -1,6 +1,9 @@
 package com.example.hr.audit;
 
 import com.example.hr.employee.dto.PageResponse;
+import com.example.hr.security.SecurityEvent;
+import com.example.hr.security.SecurityEventResponse;
+import com.example.hr.security.SecurityEventService;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.media.Content;
 import io.swagger.v3.oas.annotations.media.Schema;
@@ -23,9 +26,11 @@ import java.util.UUID;
 class AuditController {
 
     private final AuditService audit;
+    private final SecurityEventService securityEvents;
 
-    AuditController(AuditService audit) {
+    AuditController(AuditService audit, SecurityEventService securityEvents) {
         this.audit = audit;
+        this.securityEvents = securityEvents;
     }
 
     @GetMapping("/employees/{id}")
@@ -42,5 +47,21 @@ class AuditController {
                                                       @RequestParam(defaultValue = "0") int page,
                                                       @RequestParam(defaultValue = "20") int size) {
         return audit.employeeHistory(id, page, size);
+    }
+
+    @GetMapping("/security-events")
+    @Operation(summary = "Security operations event stream (HR/ADMIN only)",
+            description = "Paginated, filterable log of authentication, lockout, password change, and logout events.")
+    @ApiResponses({
+            @ApiResponse(responseCode = "200", description = "Paged security events"),
+            @ApiResponse(responseCode = "401", description = "Missing or invalid JWT", content = @Content),
+            @ApiResponse(responseCode = "403", description = "Caller is not HR/ADMIN", content = @Content)
+    })
+    PageResponse<SecurityEventResponse> securityEvents(
+            @RequestParam(required = false) SecurityEvent.Type type,
+            @RequestParam(required = false) String actor,
+            @RequestParam(defaultValue = "0") int page,
+            @RequestParam(defaultValue = "20") int size) {
+        return securityEvents.list(type, actor, page, size);
     }
 }

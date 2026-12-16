@@ -10,6 +10,8 @@ import com.example.hr.common.ResourceNotFoundException;
 import com.example.hr.employee.Employee;
 import com.example.hr.employee.EmployeeRepository;
 import com.example.hr.employee.dto.PageResponse;
+import com.example.hr.notification.NotificationDtos.BatchNotificationEvent;
+import com.example.hr.notification.NotificationType;
 import com.example.hr.payroll.PayrollDtos.CreateRunBody;
 import com.example.hr.payroll.PayrollDtos.PayrollRunDetailResponse;
 import com.example.hr.payroll.PayrollDtos.PayrollRunResponse;
@@ -19,6 +21,7 @@ import com.example.hr.security.CurrentEmployee;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import jakarta.persistence.EntityManager;
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageRequest;
@@ -31,6 +34,7 @@ import java.time.Instant;
 import java.time.LocalDate;
 import java.time.YearMonth;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -72,6 +76,7 @@ public class PayrollService {
 
     private final PayrollRunRepository runs;
     private final PayslipRepository payslips;
+    private final PayrollAdjustmentRepository adjustments;
     private final EmployeeRepository employees;
     private final AttendanceDeriver attendance;
     private final WorkCalendar calendar;
@@ -82,13 +87,17 @@ public class PayrollService {
     private final ObjectMapper json;
     private final Clock clock;
     private final EntityManager entityManager;
+    private final ApplicationEventPublisher events;
 
-    PayrollService(PayrollRunRepository runs, PayslipRepository payslips, EmployeeRepository employees,
+    PayrollService(PayrollRunRepository runs, PayslipRepository payslips,
+                   PayrollAdjustmentRepository adjustments, EmployeeRepository employees,
                    AttendanceDeriver attendance, WorkCalendar calendar, PayrollCalculator calculator,
                    PayrollRates rates, EmployeeAccessPolicy policy, CurrentEmployee currentEmployee,
-                   ObjectMapper json, Clock clock, EntityManager entityManager) {
+                   ObjectMapper json, Clock clock, EntityManager entityManager,
+                   ApplicationEventPublisher events) {
         this.runs = runs;
         this.payslips = payslips;
+        this.adjustments = adjustments;
         this.employees = employees;
         this.attendance = attendance;
         this.calendar = calendar;
@@ -99,6 +108,7 @@ public class PayrollService {
         this.json = json;
         this.clock = clock;
         this.entityManager = entityManager;
+        this.events = events;
     }
 
     // ------------------------------------------------------------------ run lifecycle
@@ -149,6 +159,16 @@ public class PayrollService {
         PayrollRun run = requireRunForUpdate(runId);
         run.finalizeRun(actor, now());
         runs.save(run);
+
+        List<UUID> recipients = payslips.findEmployeeIdsByRunId(run.getId());
+        if (!recipients.isEmpty()) {
+            String periodLabel = run.period().toString();
+            events.publishEvent(new BatchNotificationEvent(
+                    recipients,
+                    NotificationType.PAYROLL_FINALIZED,
+                    "Payslip ready for " + periodLabel,
+                    "Payroll for " + periodLabel + " has been finalized. Your payslip is now available."));
+        }
         return toRun(run);
     }
 
@@ -205,8 +225,9 @@ public class PayrollService {
         PayslipRepository.RunTotals sums = payslips.sumOfRun(runId);
         return new PayrollTotals((int) sums.getPayslipCount(), Money.scaled(sums.getBaseSalary()),
                 Money.scaled(sums.getProratedBase()), Money.scaled(sums.getOvertimePay()),
-                Money.scaled(sums.getHolidayPay()), Money.scaled(sums.getUnpaidLeaveDeduction()),
-                Money.scaled(sums.getAbsenceDeduction()), Money.scaled(sums.getGrossEarnings()),
+                Money.scaled(sums.getHolidayPay()), Money.scaled(sums.getAdjustmentAdditions()),
+                Money.scaled(sums.getUnpaidLeaveDeduction()), Money.scaled(sums.getAbsenceDeduction()),
+                Money.scaled(sums.getAdjustmentDeductions()), Money.scaled(sums.getGrossEarnings()),
                 Money.scaled(sums.getInsurance()), Money.scaled(sums.getTax()),
                 Money.scaled(sums.getNetPay()));
     }
@@ -293,6 +314,13 @@ public class PayrollService {
             }
             after = batch.get(batch.size() - 1).getId();
             Map<UUID, List<DailyAttendance>> derived = attendance.deriveAll(batch, monthStart, monthEnd);
+            List<UUID> batchIds = batch.stream().map(Employee::getId).toList();
+            Map<UUID, List<PayrollAdjustmentItem>> adjustmentsByEmployee = new HashMap<>();
+            for (PayrollAdjustment adj : adjustments.findByPeriodAndEmployeeIds(
+                    period.getYear(), period.getMonthValue(), batchIds)) {
+                adjustmentsByEmployee.computeIfAbsent(adj.employeeId(), ignored -> new ArrayList<>())
+                        .add(adj.toItem());
+            }
 
             for (Employee employee : batch) {
                 LocalDate windowStart = max(monthStart, employee.getHireDate());
@@ -318,9 +346,11 @@ public class PayrollService {
                     holidayMinutes += day.restDayMinutes();
                 }
 
+                List<PayrollAdjustmentItem> employeeAdjustments =
+                        adjustmentsByEmployee.getOrDefault(employee.getId(), List.of());
                 PayrollInput input = new PayrollInput(employee.getSalary(), workingDaysInMonth,
                         Math.min(payableDays, workingDaysInMonth), unpaidLeaveDays, absentDays,
-                        lateMinutes, overtimeMinutes, holidayMinutes, rates);
+                        lateMinutes, overtimeMinutes, holidayMinutes, rates, employeeAdjustments);
                 PayrollResult result = calculator.calculate(input);
                 totals.add(payslips.save(new Payslip(run, employee, result,
                         writeSnapshot(period, monthStart, monthEnd, result), now)));
@@ -337,7 +367,7 @@ public class PayrollService {
 
     private String writeSnapshot(YearMonth period, LocalDate start, LocalDate end, PayrollResult result) {
         PayslipSnapshot snapshot = new PayslipSnapshot(period.getYear(), period.getMonthValue(), start, end,
-                result.rates(), result.taxBreakdown(), PayslipSnapshot.NOTES);
+                result.rates(), result.taxBreakdown(), PayslipSnapshot.NOTES, result.adjustments());
         try {
             return json.writeValueAsString(snapshot);
         } catch (JsonProcessingException ex) {
@@ -373,8 +403,10 @@ public class PayrollService {
         private BigDecimal prorated = Money.ZERO;
         private BigDecimal overtime = Money.ZERO;
         private BigDecimal holiday = Money.ZERO;
+        private BigDecimal adjustmentAdditions = Money.ZERO;
         private BigDecimal unpaid = Money.ZERO;
         private BigDecimal absence = Money.ZERO;
+        private BigDecimal adjustmentDeductions = Money.ZERO;
         private BigDecimal gross = Money.ZERO;
         private BigDecimal insurance = Money.ZERO;
         private BigDecimal tax = Money.ZERO;
@@ -386,8 +418,10 @@ public class PayrollService {
             prorated = prorated.add(slip.getProratedBase());
             overtime = overtime.add(slip.getOvertimePay());
             holiday = holiday.add(slip.getHolidayPay());
+            adjustmentAdditions = adjustmentAdditions.add(slip.getAdjustmentAdditions());
             unpaid = unpaid.add(slip.getUnpaidLeaveDeduction());
             absence = absence.add(slip.getAbsenceDeduction());
+            adjustmentDeductions = adjustmentDeductions.add(slip.getAdjustmentDeductions());
             gross = gross.add(slip.getGrossEarnings());
             insurance = insurance.add(slip.getInsurance());
             tax = tax.add(slip.getTax());
@@ -396,9 +430,9 @@ public class PayrollService {
 
         PayrollTotals toTotals() {
             return new PayrollTotals(employees, Money.scaled(base), Money.scaled(prorated),
-                    Money.scaled(overtime), Money.scaled(holiday), Money.scaled(unpaid),
-                    Money.scaled(absence), Money.scaled(gross), Money.scaled(insurance),
-                    Money.scaled(tax), Money.scaled(net));
+                    Money.scaled(overtime), Money.scaled(holiday), Money.scaled(adjustmentAdditions),
+                    Money.scaled(unpaid), Money.scaled(absence), Money.scaled(adjustmentDeductions),
+                    Money.scaled(gross), Money.scaled(insurance), Money.scaled(tax), Money.scaled(net));
         }
     }
 
@@ -411,13 +445,14 @@ public class PayrollService {
                 p.getPayableWorkingDays(), p.getUnpaidLeaveDays(), p.getAbsentDays(), p.getLateMinutes(),
                 p.getOvertimeMinutes(), p.getHolidayMinutes(), p.getDailyRate(), p.getHourlyRate(),
                 p.getOvertimeHours(), p.getHolidayHours(), p.getProratedBase(), p.getOvertimePay(),
-                p.getHolidayPay(), p.getUnpaidLeaveDeduction(), p.getAbsenceDeduction(),
+                p.getHolidayPay(), p.getAdjustmentAdditions(), p.getUnpaidLeaveDeduction(),
+                p.getAbsenceDeduction(), p.getAdjustmentDeductions(),
                 p.getGrossEarnings(), p.getInsurableWage(), p.getInsurance(), p.getPersonalExemption(),
                 p.getTaxableIncome(), p.getTax(), p.getNetPay(), p.isNetFloored(),
                 p.isNetFloored()
                         ? "Deductions exceeded earnings; the net pay was floored to 0.00"
                         : null,
-                snapshot.taxBreakdown(), snapshot.rates(), p.getCreatedAt());
+                snapshot.taxBreakdown(), snapshot.adjustments(), snapshot.rates(), p.getCreatedAt());
     }
 
     // ------------------------------------------------------------------ helpers

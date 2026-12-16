@@ -88,10 +88,24 @@ public class PayslipPdfWriter {
             line(lines, "Base for the period", slip.proratedBase());
             line(lines, "Overtime pay", slip.overtimePay());
             line(lines, "Holiday/weekend pay", slip.holidayPay());
+            if (slip.adjustments() != null) {
+                for (PayrollAdjustmentItem item : slip.adjustments()) {
+                    if (item.type().isAddition()) {
+                        line(lines, item.type().name() + " — " + item.reason(), item.amount());
+                    }
+                }
+            }
 
             section(lines, "Deductions");
             line(lines, "Unpaid leave", slip.unpaidLeaveDeduction().negate());
             line(lines, "Absence", slip.absenceDeduction().negate());
+            if (slip.adjustments() != null) {
+                for (PayrollAdjustmentItem item : slip.adjustments()) {
+                    if (!item.type().isAddition()) {
+                        line(lines, item.type().name() + " — " + item.reason(), item.amount().negate());
+                    }
+                }
+            }
             total(lines, "Gross earnings", slip.grossEarnings());
 
             section(lines, "Statutory");

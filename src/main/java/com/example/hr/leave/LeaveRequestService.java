@@ -4,11 +4,17 @@ import com.example.hr.common.BadRequestException;
 import com.example.hr.common.ConflictException;
 import com.example.hr.common.ResourceNotFoundException;
 import com.example.hr.employee.Employee;
+import com.example.hr.employee.EmployeeRepository;
+import com.example.hr.employee.Role;
 import com.example.hr.employee.dto.PageResponse;
 import com.example.hr.leave.LeaveDtos.CreateLeaveRequestBody;
 import com.example.hr.leave.LeaveDtos.LeaveRequestResponse;
+import com.example.hr.notification.NotificationDtos.BatchNotificationEvent;
+import com.example.hr.notification.NotificationDtos.NotificationEvent;
+import com.example.hr.notification.NotificationType;
 import com.example.hr.security.CurrentEmployee;
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Pageable;
@@ -19,6 +25,7 @@ import org.springframework.transaction.annotation.Transactional;
 import java.time.Clock;
 import java.time.LocalDate;
 import java.util.EnumSet;
+import java.util.List;
 import java.util.Set;
 import java.util.UUID;
 
@@ -67,13 +74,16 @@ public class LeaveRequestService {
     private final WorkingDayCalculator calculator;
     private final LeaveDecisionPolicy decisionPolicy;
     private final CurrentEmployee currentEmployee;
+    private final EmployeeRepository employees;
+    private final ApplicationEventPublisher events;
     private final Clock clock;
     private final int maxPageSize;
 
     LeaveRequestService(LeaveRequestRepository requests, LeaveBalanceService balanceService,
                         LeaveTypeRepository leaveTypes, HolidayRepository holidays,
                         WorkingDayCalculator calculator, LeaveDecisionPolicy decisionPolicy,
-                        CurrentEmployee currentEmployee, Clock clock,
+                        CurrentEmployee currentEmployee, EmployeeRepository employees,
+                        ApplicationEventPublisher events, Clock clock,
                         @Value("${app.leave.max-page-size:100}") int maxPageSize) {
         this.requests = requests;
         this.balanceService = balanceService;
@@ -82,6 +92,8 @@ public class LeaveRequestService {
         this.calculator = calculator;
         this.decisionPolicy = decisionPolicy;
         this.currentEmployee = currentEmployee;
+        this.employees = employees;
+        this.events = events;
         this.clock = clock;
         this.maxPageSize = maxPageSize;
     }
@@ -140,6 +152,7 @@ public class LeaveRequestService {
         balance.reserve(days);
         LeaveRequest request = requests.save(
                 new LeaveRequest(me, body.type(), start, end, days, trimToNull(body.reason())));
+        publishLeaveSubmitted(me, request);
         return LeaveMapper.toResponse(request);
     }
 
@@ -154,8 +167,15 @@ public class LeaveRequestService {
         requireTransitionAllowed(request, LeaveStatus.APPROVED);
 
         balance(request).consumeReserved(request.getWorkingDays());
-        request.approve(actor, trimToNull(note));
-        return LeaveMapper.toResponse(requests.save(request));
+        String trimmed = trimToNull(note);
+        request.approve(actor, trimmed);
+        LeaveRequest saved = requests.save(request);
+        String detail = "Your " + saved.getLeaveType() + " leave (" + saved.getStartDate() + " to "
+                + saved.getEndDate() + ") was approved by " + actor.getFullName()
+                + (trimmed == null ? "." : ": " + trimmed);
+        events.publishEvent(new NotificationEvent(
+                requester.getId(), NotificationType.LEAVE_APPROVED, "Leave request approved", detail));
+        return LeaveMapper.toResponse(saved);
     }
 
     @Transactional
@@ -173,7 +193,12 @@ public class LeaveRequestService {
 
         balance(request).releaseReserved(request.getWorkingDays());
         request.reject(actor, trimmed);
-        return LeaveMapper.toResponse(requests.save(request));
+        LeaveRequest saved = requests.save(request);
+        String detail = "Your " + saved.getLeaveType() + " leave (" + saved.getStartDate() + " to "
+                + saved.getEndDate() + ") was rejected by " + actor.getFullName() + ": " + trimmed;
+        events.publishEvent(new NotificationEvent(
+                requester.getId(), NotificationType.LEAVE_REJECTED, "Leave request rejected", detail));
+        return LeaveMapper.toResponse(saved);
     }
 
     /**
@@ -280,5 +305,25 @@ public class LeaveRequestService {
     /** Package-private view used by the termination hook and the tests. */
     static Set<LeaveStatus> blockingStatuses() {
         return BLOCKING;
+    }
+
+    private void publishLeaveSubmitted(Employee requester, LeaveRequest request) {
+        String title = "New leave request from " + requester.getFullName();
+        String message = requester.getFullName() + " requested " + request.getWorkingDays()
+                + " day(s) of " + request.getLeaveType() + " leave (" + request.getStartDate()
+                + " to " + request.getEndDate() + ").";
+        Employee manager = requester.getManager();
+        if (manager != null && manager.isActive() && !manager.getId().equals(requester.getId())) {
+            events.publishEvent(new NotificationEvent(
+                    manager.getId(), NotificationType.LEAVE_SUBMITTED, title, message));
+            return;
+        }
+        List<UUID> hrRecipients = employees.findActiveIdsByRoleIn(List.of(Role.HR, Role.ADMIN)).stream()
+                .filter(id -> !id.equals(requester.getId()))
+                .toList();
+        if (!hrRecipients.isEmpty()) {
+            events.publishEvent(new BatchNotificationEvent(
+                    hrRecipients, NotificationType.LEAVE_SUBMITTED, title, message));
+        }
     }
 }

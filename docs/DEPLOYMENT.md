@@ -160,7 +160,7 @@ To prevent race conditions between concurrent recalculate, finalize, and delete 
 ### Distributed Sliding-Window Throttling
 - When `app.login-rate-limit.store=redis`, `RedisLoginThrottle` uses Redis Sorted Sets (ZSET) with millisecond scores and atomic Lua scripts.
 - Pruning of expired entries older than `now - window` matches `LoginRateLimiter` sliding-window semantics.
-- Outages fail open gracefully with error logging.
+- Outages fail closed with HTTP `503 Service Unavailable` (`LoginThrottleUnavailableException`) and error logging so brute-force and lockout protections are never silently bypassed during a Redis outage.
 
 ### Scale Evidence & Capacity Limits
 - **Isolated 5,000 Employee Workload**:

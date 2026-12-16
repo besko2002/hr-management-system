@@ -168,6 +168,42 @@ class ReportIntegrationTest extends AbstractAttendanceIntegrationTest {
         getAs(staffToken, "/api/reports/payroll-summary?year=2025").andExpect(status().isForbidden());
         getAs(staffToken, "/api/reports/attendance-summary?year=2025&month=3")
                 .andExpect(status().isForbidden());
+        getAs(staffToken, "/api/reports/anomalies?year=2025&month=3")
+                .andExpect(status().isForbidden());
+    }
+
+    @Test
+    void anomaliesFlagsStatisticalOvertimeOutliersWithinADepartmentAndEchoesRequestId() throws Exception {
+        String admin = adminToken();
+        UUID dept = createDepartment(admin, "AnalyticsEng");
+
+        // Create 6 normal workers with 0 overtime and 1 outlier with 240 minutes of overtime (z ~= 2.45).
+        for (int i = 1; i <= 6; i++) {
+            NewEmployee normal = createEmployee(admin, "Normal Eng " + i, Role.EMPLOYEE, null, dept,
+                    "5000.00", "2024-01-15");
+            addSessionOk(admin, normal.id(), march(3), "09:00", "17:00");
+        }
+        NewEmployee outlier = createEmployee(admin, "Outlier Eng", Role.EMPLOYEE, null, dept,
+                "5000.00", "2024-01-15");
+        addSessionOk(admin, outlier.id(), march(3), "09:00", "21:00"); // 4h = 240 min overtime
+
+        var result = mvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders
+                        .get("/api/reports/anomalies?year=" + MONTH_YEAR + "&month=" + MONTH)
+                        .header("Authorization", bearer(admin))
+                        .header("X-Request-Id", "report-trace-42"))
+                .andExpect(status().isOk())
+                .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers
+                        .header().string("X-Request-Id", "report-trace-42"));
+
+        JsonNode report = body(result);
+        assertThat(report.path("year").asInt()).isEqualTo(MONTH_YEAR);
+        assertThat(report.path("month").asInt()).isEqualTo(MONTH);
+        assertThat(report.path("anomalies")).anySatisfy(flag -> {
+            assertThat(flag.path("employeeId").asText()).isEqualTo(outlier.id().toString());
+            assertThat(flag.path("department").asText()).isEqualTo("AnalyticsEng");
+            assertThat(flag.path("metric").asText()).isEqualTo("OVERTIME_MINUTES");
+            assertThat(flag.path("zScore").asDouble()).isGreaterThanOrEqualTo(2.0);
+        });
     }
 
     private static long countOf(JsonNode rows, String department, String status) {

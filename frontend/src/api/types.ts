@@ -194,6 +194,49 @@ export interface AuditChangeResponse {
   after: string | null;
 }
 
+export type SecurityEventType =
+  | 'LOGIN_SUCCEEDED'
+  | 'LOGIN_FAILED'
+  | 'ACCOUNT_LOCKED'
+  | 'PASSWORD_CHANGED'
+  | 'LOGOUT';
+
+export interface SecurityEventResponse {
+  id: number;
+  type: SecurityEventType;
+  email: string | null;
+  clientIp: string | null;
+  employeeId: string | null;
+  detail: string | null;
+  occurredAt: string;
+}
+
+// ----------------------------------------------------------------- notifications
+
+export type NotificationType =
+  | 'LEAVE_SUBMITTED'
+  | 'LEAVE_APPROVED'
+  | 'LEAVE_REJECTED'
+  | 'PAYROLL_FINALIZED'
+  | 'PASSWORD_RESET';
+
+export interface NotificationResponse {
+  id: string;
+  type: NotificationType;
+  title: string;
+  message: string;
+  readAt: string | null;
+  createdAt: string;
+}
+
+export interface UnreadCountResponse {
+  unreadCount: number;
+}
+
+export interface MarkAllReadResponse {
+  updatedCount: number;
+}
+
 // ----------------------------------------------------------------- departments
 
 export interface DepartmentResponse {
@@ -265,6 +308,21 @@ export interface HolidayResponse {
 export interface HolidayRequestBody {
   date: string;
   name: string;
+}
+
+export interface LeaveCarryOverRequest {
+  fromYear: number;
+  toYear: number;
+  maxCarryOverDays: number;
+}
+
+export interface LeaveCarryOverResponse {
+  fromYear: number;
+  toYear: number;
+  maxCarryOverDays: number;
+  employeesProcessed: number;
+  employeesCarriedOver: number;
+  totalDaysCarriedOver: number;
 }
 
 // ----------------------------------------------------------------- attendance
@@ -376,12 +434,46 @@ interface PayrollTotals {
   proratedBase: number;
   overtimePay: number;
   holidayPay: number;
+  adjustmentAdditions?: number;
   unpaidLeaveDeduction: number;
   absenceDeduction: number;
+  adjustmentDeductions?: number;
   grossEarnings: number;
   insurance: number;
   tax: number;
   netPay: number;
+}
+
+export type PayrollAdjustmentType = 'BONUS' | 'ALLOWANCE' | 'DEDUCTION';
+
+export interface PayrollAdjustmentItem {
+  id: string;
+  type: PayrollAdjustmentType;
+  amount: number;
+  reason: string;
+}
+
+export interface CreatePayrollAdjustmentRequest {
+  employeeId: string;
+  year: number;
+  month: number;
+  type: PayrollAdjustmentType;
+  amount: number;
+  reason: string;
+}
+
+export interface PayrollAdjustmentResponse {
+  id: string;
+  employeeId: string;
+  employeeNumber: string;
+  employeeName: string;
+  year: number;
+  month: number;
+  type: PayrollAdjustmentType;
+  amount: number;
+  reason: string;
+  createdById: string | null;
+  createdAt: string;
 }
 
 interface TaxBracketCharge {
@@ -436,8 +528,10 @@ export interface PayslipResponse {
   proratedBase: number;
   overtimePay: number;
   holidayPay: number;
+  adjustmentAdditions?: number;
   unpaidLeaveDeduction: number;
   absenceDeduction: number;
+  adjustmentDeductions?: number;
   grossEarnings: number;
   insurableWage: number;
   insurance: number;
@@ -448,6 +542,7 @@ export interface PayslipResponse {
   netFloored: boolean;
   warning: string | null;
   taxBreakdown: TaxBracketCharge[];
+  adjustments?: PayrollAdjustmentItem[];
   ratesUsed: PayrollRates;
   createdAt: string;
 }
@@ -492,4 +587,35 @@ export interface AttendanceSummaryRow {
   lateDays: number;
   absentDays: number;
   overtimeMinutes: number;
+}
+
+export interface AnomalyFlag {
+  employeeId: string;
+  employeeNumber: string;
+  employeeName: string;
+  department: string;
+  metric: string;
+  value: number;
+  departmentMean: number;
+  departmentStdDev: number;
+  zScore: number;
+  severity: string;
+}
+
+export interface DepartmentAnomalySummary {
+  department: string;
+  employeeCount: number;
+  meanOvertimeMinutes: number;
+  stdDevOvertimeMinutes: number;
+  meanAbsentDays: number;
+  stdDevAbsentDays: number;
+  anomalyCount: number;
+}
+
+export interface AnomalyReportResponse {
+  year: number;
+  month: number;
+  zScoreThreshold: number;
+  departments: DepartmentAnomalySummary[];
+  anomalies: AnomalyFlag[];
 }

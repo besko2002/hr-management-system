@@ -1,9 +1,12 @@
 package com.example.hr.payroll;
 
 import com.fasterxml.jackson.annotation.JsonInclude;
+import jakarta.validation.constraints.DecimalMin;
 import jakarta.validation.constraints.Max;
 import jakarta.validation.constraints.Min;
+import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;
+import jakarta.validation.constraints.Size;
 
 import java.math.BigDecimal;
 import java.time.Instant;
@@ -21,6 +24,30 @@ public final class PayrollDtos {
     public record CreateRunBody(
             @NotNull @Min(2000) @Max(2100) Integer year,
             @NotNull @Min(1) @Max(12) Integer month) {
+    }
+
+    /** POST /api/payroll/adjustments */
+    public record CreateAdjustmentBody(
+            @NotNull UUID employeeId,
+            @NotNull @Min(2000) @Max(2100) Integer year,
+            @NotNull @Min(1) @Max(12) Integer month,
+            @NotNull PayrollAdjustmentType type,
+            @NotNull @DecimalMin(value = "0.01", message = "amount must be positive") BigDecimal amount,
+            @NotBlank @Size(max = 400) String reason) {
+    }
+
+    public record PayrollAdjustmentResponse(
+            UUID id,
+            UUID employeeId,
+            String employeeNumber,
+            String employeeName,
+            int year,
+            int month,
+            PayrollAdjustmentType type,
+            BigDecimal amount,
+            String reason,
+            UUID createdById,
+            Instant createdAt) {
     }
 
     public record PayrollRunResponse(
@@ -42,8 +69,10 @@ public final class PayrollDtos {
             BigDecimal proratedBase,
             BigDecimal overtimePay,
             BigDecimal holidayPay,
+            BigDecimal adjustmentAdditions,
             BigDecimal unpaidLeaveDeduction,
             BigDecimal absenceDeduction,
+            BigDecimal adjustmentDeductions,
             BigDecimal grossEarnings,
             BigDecimal insurance,
             BigDecimal tax,
@@ -98,8 +127,10 @@ public final class PayrollDtos {
             BigDecimal proratedBase,
             BigDecimal overtimePay,
             BigDecimal holidayPay,
+            BigDecimal adjustmentAdditions,
             BigDecimal unpaidLeaveDeduction,
             BigDecimal absenceDeduction,
+            BigDecimal adjustmentDeductions,
 
             BigDecimal grossEarnings,
             BigDecimal insurableWage,
@@ -112,6 +143,7 @@ public final class PayrollDtos {
             String warning,
 
             List<TaxBracketCharge> taxBreakdown,
+            List<PayrollAdjustmentItem> adjustments,
             PayrollRates ratesUsed,
             Instant createdAt) {
     }

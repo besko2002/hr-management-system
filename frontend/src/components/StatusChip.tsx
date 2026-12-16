@@ -16,6 +16,13 @@ const TONES: Record<string, string> = {
   HOLIDAY: 'info',
   WEEKEND: 'muted',
   MISSING_CHECKOUT: 'warn',
+  LOGIN_SUCCEEDED: 'ok',
+  LOGIN_FAILED: 'warn',
+  ACCOUNT_LOCKED: 'bad',
+  PASSWORD_CHANGED: 'info',
+  LOGOUT: 'muted',
+  HIGH: 'bad',
+  MODERATE: 'warn',
 };
 
 /** A status badge whose meaning is also in its text, never colour alone. */

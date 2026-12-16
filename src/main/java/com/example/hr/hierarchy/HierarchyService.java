@@ -18,10 +18,8 @@ import org.springframework.data.domain.PageRequest;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
-import java.util.ArrayList;
-import java.util.LinkedHashMap;
 import java.util.List;
-import java.util.Map;
+import java.util.Optional;
 import java.util.UUID;
 
 /**
@@ -43,25 +41,44 @@ public class HierarchyService {
 
     /**
      * Sets (or clears, when {@code managerId} is null) an employee's manager.
+     * Locks both employee rows in canonical UUID order ({@code SELECT ... FOR UPDATE})
+     * before validating {@code isSelfOrDescendant} and persisting, preventing both
+     * deadlocks and concurrent two-node cycle races (e.g. A->B racing with B->A).
      * Refuses with 409 when the new manager is the employee themself or any of their
-     * descendants — the check runs as a recursive CTE inside this transaction — and when
-     * the proposed manager is terminated.
+     * descendants, or when the proposed manager is terminated.
      */
     @Transactional
     public EmployeeProfile setManager(UUID employeeId, UUID managerId) {
         Employee actor = currentEmployee.require();
-        Employee employee = require(employeeId);
-        policy.requireCanManage(actor, employee, "reassign the manager of");
 
         if (managerId == null) {
+            Employee employee = requireForUpdate(employeeId);
+            policy.requireCanManage(actor, employee, "reassign the manager of");
             employee.changeManager(null);
-            return EmployeeMapper.forViewer(employees.save(employee), policy.canSeeSalary(actor, employee));
+            return EmployeeMapper.forViewer(employees.saveAndFlush(employee), policy.canSeeSalary(actor, employee));
         }
 
-        Employee manager = require(managerId);
-        if (manager.getId().equals(employee.getId())) {
+        if (employeeId.equals(managerId)) {
+            Employee employee = requireForUpdate(employeeId);
+            policy.requireCanManage(actor, employee, "reassign the manager of");
             throw new ConflictException("An employee cannot be their own manager");
         }
+
+        // Acquire row locks in canonical UUID order so concurrent reciprocal assignments
+        // (setManager(A, B) vs setManager(B, A)) serialize cleanly without deadlocking.
+        boolean employeeFirst = employeeId.compareTo(managerId) < 0;
+        UUID firstId = employeeFirst ? employeeId : managerId;
+        UUID secondId = employeeFirst ? managerId : employeeId;
+
+        Optional<Employee> firstLocked = employees.findByIdForUpdate(firstId);
+        Optional<Employee> secondLocked = employees.findByIdForUpdate(secondId);
+
+        Employee employee = (employeeFirst ? firstLocked : secondLocked)
+                .orElseThrow(() -> new ResourceNotFoundException("No employee with id " + employeeId));
+        policy.requireCanManage(actor, employee, "reassign the manager of");
+
+        Employee manager = (employeeFirst ? secondLocked : firstLocked)
+                .orElseThrow(() -> new ResourceNotFoundException("No employee with id " + managerId));
         if (!manager.isActive()) {
             throw new ConflictException("A terminated employee cannot be a manager");
         }
@@ -70,7 +87,7 @@ public class HierarchyService {
                     "That change would create a cycle: the proposed manager reports to this employee");
         }
         employee.changeManager(manager);
-        return EmployeeMapper.forViewer(employees.save(employee), policy.canSeeSalary(actor, employee));
+        return EmployeeMapper.forViewer(employees.saveAndFlush(employee), policy.canSeeSalary(actor, employee));
     }
 
     /** Direct reports of the caller. No salary fields. */
@@ -154,6 +171,11 @@ public class HierarchyService {
 
     private Employee require(UUID id) {
         return employees.findById(id)
+                .orElseThrow(() -> new ResourceNotFoundException("No employee with id " + id));
+    }
+
+    private Employee requireForUpdate(UUID id) {
+        return employees.findByIdForUpdate(id)
                 .orElseThrow(() -> new ResourceNotFoundException("No employee with id " + id));
     }
 }

@@ -109,6 +109,12 @@ public class Payslip {
     @Column(name = "absence_deduction", nullable = false, precision = 12, scale = 2)
     private BigDecimal absenceDeduction;
 
+    @Column(name = "adjustment_additions", nullable = false, precision = 12, scale = 2)
+    private BigDecimal adjustmentAdditions;
+
+    @Column(name = "adjustment_deductions", nullable = false, precision = 12, scale = 2)
+    private BigDecimal adjustmentDeductions;
+
     @Column(name = "gross_earnings", nullable = false, precision = 12, scale = 2)
     private BigDecimal grossEarnings;
 
@@ -171,8 +177,10 @@ public class Payslip {
         this.proratedBase = result.proratedBase();
         this.overtimePay = result.overtimePay();
         this.holidayPay = result.holidayPay();
+        this.adjustmentAdditions = result.adjustmentAdditions();
         this.unpaidLeaveDeduction = result.unpaidLeaveDeduction();
         this.absenceDeduction = result.absenceDeduction();
+        this.adjustmentDeductions = result.adjustmentDeductions();
 
         this.grossEarnings = result.grossEarnings();
         this.insurableWage = result.insurableWage();

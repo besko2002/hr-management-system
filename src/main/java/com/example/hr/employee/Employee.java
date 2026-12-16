@@ -209,6 +209,11 @@ public class Employee {
         this.mustChangePassword = true;
     }
 
+    /** Revokes all previously issued JWTs immediately (used by server-side logout). */
+    public void revokeTokens() {
+        this.tokenVersion++;
+    }
+
     /** The token version carried in tokens; bumped on every password or role change. */
     public int getTokenVersion() {
         return tokenVersion;

@@ -6,7 +6,7 @@
     <springProfile name="!prod">
         <appender name="CONSOLE" class="ch.qos.logback.core.ConsoleAppender">
             <encoder>
-                <pattern>%clr(%d{yyyy-MM-dd'T'HH:mm:ss.SSSXXX}){faint} %clr(%5p) %clr(${PID:- }){magenta} %clr(---){faint} %clr([%15.15t]){faint} %clr(%-40.40logger{39}){cyan} %clr(:){faint} %m%n%wEx</pattern>
+                <pattern>%clr(%d{yyyy-MM-dd'T'HH:mm:ss.SSSXXX}){faint} %clr(%5p) %clr(${PID:- }){magenta} %clr(---){faint} %clr([%15.15t]){faint} %clr([%X{requestId:--}]){yellow} %clr(%-40.40logger{39}){cyan} %clr(:){faint} %m%n%wEx</pattern>
                 <charset>UTF-8</charset>
             </encoder>
         </appender>
@@ -16,12 +16,12 @@
         </root>
     </springProfile>
 
-    <!-- Production Profile: Structured JSON Appender -->
+    <!-- Production Profile: Spring Boot 3.5 Structured JSON Appender (ECS) -->
+    <!-- Properly escapes quotes, newlines, control chars, stack traces, and emits MDC fields (e.g. requestId). -->
     <springProfile name="prod">
         <appender name="JSON_CONSOLE" class="ch.qos.logback.core.ConsoleAppender">
-            <encoder class="ch.qos.logback.classic.encoder.PatternLayoutEncoder">
-                <!-- Compact JSON formatted log output for log collectors (Loki, FluentBit, Datadog) -->
-                <pattern>{"timestamp":"%d{yyyy-MM-dd'T'HH:mm:ss.SSSXXX}","level":"%level","service":"hr-management-system","thread":"%thread","logger":"%logger{36}","message":"%replace(%msg){'["\\]', '\\$0'}","exception":"%replace(%rEx){'["\\]', '\\$0'}"}%n</pattern>
+            <encoder class="org.springframework.boot.logging.logback.StructuredLogEncoder">
+                <format>ecs</format>
                 <charset>UTF-8</charset>
             </encoder>
         </appender>

@@ -5,12 +5,16 @@ import com.example.hr.common.BadRequestException;
 import com.example.hr.common.ResourceNotFoundException;
 import com.example.hr.employee.Employee;
 import com.example.hr.employee.EmployeeRepository;
+import com.example.hr.employee.EmployeeStatus;
+import com.example.hr.leave.LeaveDtos.CarryOverResponse;
 import com.example.hr.leave.LeaveDtos.LeaveBalanceResponse;
 import com.example.hr.security.CurrentEmployee;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.math.BigDecimal;
+import java.math.RoundingMode;
 import java.time.Clock;
 import java.time.LocalDate;
 import java.util.ArrayList;
@@ -97,6 +101,51 @@ public class LeaveBalanceService {
                 .orElseThrow(() -> new ResourceNotFoundException("No employee with id " + employeeId));
         policy.requireCanViewProfile(actor, target);
         return balancesOf(target, resolveYear(year));
+    }
+
+    /**
+     * Carries over unused ANNUAL leave days from {@code fromYear} into {@code toYear} for all
+     * active employees hired on or before the end of {@code fromYear}, capped at
+     * {@code maxCarryOverDays}. Idempotent: running again with the same cap recalculates
+     * {@code carried_over_days} cleanly without double-counting.
+     */
+    @Transactional
+    public CarryOverResponse carryOverBalances(int fromYear, int toYear, BigDecimal maxCarryOverDays) {
+        policy.requireHrOrAdmin(currentEmployee.require(), "carry over leave balances");
+        resolveYear(fromYear);
+        resolveYear(toYear);
+        if (toYear != fromYear + 1) {
+            throw new BadRequestException("toYear must be the year immediately following fromYear");
+        }
+        if (maxCarryOverDays == null || maxCarryOverDays.signum() < 0) {
+            throw new BadRequestException("maxCarryOverDays must be >= 0");
+        }
+        int cap;
+        try {
+            cap = maxCarryOverDays.setScale(0, RoundingMode.FLOOR).intValueExact();
+        } catch (ArithmeticException ex) {
+            throw new BadRequestException("maxCarryOverDays is out of range");
+        }
+
+        List<Employee> active = employees.findByStatusAndHireDateLessThanEqual(
+                EmployeeStatus.ACTIVE, LocalDate.of(fromYear, 12, 31));
+
+        int employeesCarriedOver = 0;
+        int totalDaysCarriedOver = 0;
+        for (Employee employee : active) {
+            LeaveBalance source = lockBalance(employee, LeaveType.ANNUAL, fromYear);
+            LeaveBalance target = lockBalance(employee, LeaveType.ANNUAL, toYear);
+            int unused = Math.max(0, source.remainingDays());
+            int carryOver = Math.min(unused, cap);
+            target.applyCarryOver(carryOver);
+            balances.save(target);
+            if (carryOver > 0) {
+                employeesCarriedOver++;
+                totalDaysCarriedOver += carryOver;
+            }
+        }
+        return new CarryOverResponse(fromYear, toYear, cap, active.size(),
+                employeesCarriedOver, totalDaysCarriedOver);
     }
 
     private List<LeaveBalanceResponse> balancesOf(Employee employee, int year) {

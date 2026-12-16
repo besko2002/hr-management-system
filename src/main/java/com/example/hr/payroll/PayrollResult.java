@@ -13,8 +13,8 @@ import java.util.List;
  *   proratedBase   = baseSalary × payableWorkingDays / workingDaysInMonth
  *   overtimePay    = overtimeHours × hourlyRate × overtimeMultiplier
  *   holidayPay     = holidayHours  × hourlyRate × holidayOvertimeMultiplier
- *   grossEarnings  = proratedBase + overtimePay + holidayPay
- *                    − unpaidLeaveDeduction − absenceDeduction
+ *   grossEarnings  = proratedBase + overtimePay + holidayPay + adjustmentAdditions
+ *                    − unpaidLeaveDeduction − absenceDeduction − adjustmentDeductions
  *   insurance      = clamp(baseSalary, min, max) × insuranceEmployeeRate
  *   taxableIncome  = max(0, grossEarnings − insurance − personalExemption)
  *   tax            = Σ bracket charges (marginal)
@@ -39,9 +39,11 @@ public record PayrollResult(
         BigDecimal proratedBase,
         BigDecimal overtimePay,
         BigDecimal holidayPay,
+        BigDecimal adjustmentAdditions,
 
         BigDecimal unpaidLeaveDeduction,
         BigDecimal absenceDeduction,
+        BigDecimal adjustmentDeductions,
 
         BigDecimal grossEarnings,
         BigDecimal insurableWage,
@@ -50,6 +52,7 @@ public record PayrollResult(
         BigDecimal taxableIncome,
         BigDecimal tax,
         List<TaxBracketCharge> taxBreakdown,
+        List<PayrollAdjustmentItem> adjustments,
 
         BigDecimal netPay,
         /** True when the arithmetic produced a negative net and it was floored to 0.00. */

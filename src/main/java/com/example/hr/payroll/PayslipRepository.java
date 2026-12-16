@@ -37,6 +37,10 @@ public interface PayslipRepository extends JpaRepository<Payslip, UUID> {
 
     long countByRunId(UUID runId);
 
+    /** Lightweight projection of employee ids in a run (used to broadcast finalization notifications). */
+    @Query("select p.employee.id from Payslip p where p.run.id = :runId")
+    List<UUID> findEmployeeIdsByRunId(@Param("runId") UUID runId);
+
     /**
      * One page of the payslips of a run. The run can hold tens of thousands of them, so they
      * are never loaded as one list.
@@ -58,8 +62,10 @@ public interface PayslipRepository extends JpaRepository<Payslip, UUID> {
                    coalesce(sum(prorated_base), 0) as proratedBase,
                    coalesce(sum(overtime_pay), 0) as overtimePay,
                    coalesce(sum(holiday_pay), 0) as holidayPay,
+                   coalesce(sum(adjustment_additions), 0) as adjustmentAdditions,
                    coalesce(sum(unpaid_leave_deduction), 0) as unpaidLeaveDeduction,
                    coalesce(sum(absence_deduction), 0) as absenceDeduction,
+                   coalesce(sum(adjustment_deductions), 0) as adjustmentDeductions,
                    coalesce(sum(gross_earnings), 0) as grossEarnings,
                    coalesce(sum(insurance), 0) as insurance,
                    coalesce(sum(tax), 0) as tax,
@@ -81,9 +87,13 @@ public interface PayslipRepository extends JpaRepository<Payslip, UUID> {
 
         java.math.BigDecimal getHolidayPay();
 
+        java.math.BigDecimal getAdjustmentAdditions();
+
         java.math.BigDecimal getUnpaidLeaveDeduction();
 
         java.math.BigDecimal getAbsenceDeduction();
+
+        java.math.BigDecimal getAdjustmentDeductions();
 
         java.math.BigDecimal getGrossEarnings();
 

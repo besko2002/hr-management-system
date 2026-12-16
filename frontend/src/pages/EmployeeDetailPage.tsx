@@ -8,6 +8,7 @@ import type {
   EmployeeProfile,
   PageResponse,
   Role,
+  SecurityEventResponse,
 } from '../api/types';
 import { isAdmin, readSalary } from '../auth/roles';
 import { useAuth } from '../auth/useAuth';
@@ -70,14 +71,25 @@ export function EmployeeDetailPage(): JSX.Element {
   const [managerError, setManagerError] = useState<string | null>(null);
   const [terminateOpen, setTerminateOpen] = useState(false);
   const [auditPage, setAuditPage] = useState(0);
+  const [auditView, setAuditView] = useState<'changes' | 'security'>('changes');
+  const [securityPage, setSecurityPage] = useState(0);
 
   // The audit trail is only fetched once its tab is open: it is a separate HR-only call.
   const audit = useResource<PageResponse<AuditChangeResponse>>(
     (signal) =>
-      tab === 'audit'
+      tab === 'audit' && auditView === 'changes'
         ? api.employeeAudit(id, auditPage, AUDIT_SIZE, signal)
         : Promise.resolve({ content: [], page: 0, size: AUDIT_SIZE, totalElements: 0, totalPages: 0 }),
-    `audit-${id}-${String(auditPage)}-${tab}`,
+    `audit-${id}-${String(auditPage)}-${tab}-${auditView}`,
+  );
+
+  const employeeEmail = employee.data?.email ?? '';
+  const securityEvents = useResource<PageResponse<SecurityEventResponse>>(
+    (signal) =>
+      tab === 'audit' && auditView === 'security' && employeeEmail.length > 0
+        ? api.securityEvents({ actor: employeeEmail, page: securityPage, size: AUDIT_SIZE }, signal)
+        : Promise.resolve({ content: [], page: 0, size: AUDIT_SIZE, totalElements: 0, totalPages: 0 }),
+    `audit-sec-${id}-${employeeEmail}-${String(securityPage)}-${tab}-${auditView}`,
   );
 
   const data = employee.data;
@@ -488,47 +500,121 @@ export function EmployeeDetailPage(): JSX.Element {
 
           {tab === 'audit' && (
             <div id="panel-audit" role="tabpanel" aria-labelledby="tab-audit" tabIndex={0}>
-              <Card title="Change history">
-                {audit.loading && <Loading label="Loading the audit trail…" />}
-                {audit.error !== null && <Banner>{audit.error}</Banner>}
-                {audit.data !== null && audit.data.content.length === 0 && (
-                  <EmptyState title="No tracked change yet." hint="Salary, job title, manager, status, role and department changes appear here." />
-                )}
-                {audit.data !== null && audit.data.content.length > 0 && (
-                  <>
-                    <table className="table">
-                      <caption className="sr-only">Audited field changes</caption>
-                      <thead>
-                        <tr>
-                          <th scope="col">Field</th>
-                          <th scope="col">Before</th>
-                          <th scope="col">After</th>
-                          <th scope="col">Changed by</th>
-                          <th scope="col">At</th>
-                        </tr>
-                      </thead>
-                      <tbody>
-                        {audit.data.content.map((change) => (
-                          <tr key={`${String(change.revision)}-${change.field}`}>
-                            <th scope="row">{change.field}</th>
-                            <td>{change.before ?? '—'}</td>
-                            <td>{change.after ?? '—'}</td>
-                            <td>{change.changedBy}</td>
-                            <td>{formatDateTime(change.at)}</td>
+              <div className="button-row spaced" aria-label="Audit views">
+                <button
+                  type="button"
+                  className={auditView === 'changes' ? 'button button-small button-primary' : 'button button-small'}
+                  aria-pressed={auditView === 'changes'}
+                  onClick={() => {
+                    setAuditView('changes');
+                  }}
+                >
+                  Field changes
+                </button>
+                <button
+                  type="button"
+                  className={auditView === 'security' ? 'button button-small button-primary' : 'button button-small'}
+                  aria-pressed={auditView === 'security'}
+                  onClick={() => {
+                    setAuditView('security');
+                  }}
+                >
+                  Security events
+                </button>
+              </div>
+
+              {auditView === 'changes' && (
+                <Card title="Change history">
+                  {audit.loading && <Loading label="Loading the audit trail…" />}
+                  {audit.error !== null && <Banner>{audit.error}</Banner>}
+                  {audit.data !== null && audit.data.content.length === 0 && (
+                    <EmptyState title="No tracked change yet." hint="Salary, job title, manager, status, role and department changes appear here." />
+                  )}
+                  {audit.data !== null && audit.data.content.length > 0 && (
+                    <>
+                      <table className="table">
+                        <caption className="sr-only">Audited field changes</caption>
+                        <thead>
+                          <tr>
+                            <th scope="col">Field</th>
+                            <th scope="col">Before</th>
+                            <th scope="col">After</th>
+                            <th scope="col">Changed by</th>
+                            <th scope="col">At</th>
                           </tr>
-                        ))}
-                      </tbody>
-                    </table>
-                    <Pagination
-                      page={audit.data.page}
-                      totalPages={audit.data.totalPages}
-                      totalElements={audit.data.totalElements}
-                      onChange={setAuditPage}
-                      busy={audit.loading}
+                        </thead>
+                        <tbody>
+                          {audit.data.content.map((change) => (
+                            <tr key={`${String(change.revision)}-${change.field}`}>
+                              <th scope="row">{change.field}</th>
+                              <td>{change.before ?? '—'}</td>
+                              <td>{change.after ?? '—'}</td>
+                              <td>{change.changedBy}</td>
+                              <td>{formatDateTime(change.at)}</td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                      <Pagination
+                        page={audit.data.page}
+                        totalPages={audit.data.totalPages}
+                        totalElements={audit.data.totalElements}
+                        onChange={setAuditPage}
+                        busy={audit.loading}
+                      />
+                    </>
+                  )}
+                </Card>
+              )}
+
+              {auditView === 'security' && (
+                <Card title="Account security events">
+                  {securityEvents.loading && <Loading label="Loading security events…" />}
+                  {securityEvents.error !== null && <Banner>{securityEvents.error}</Banner>}
+                  {securityEvents.data !== null && securityEvents.data.content.length === 0 && (
+                    <EmptyState
+                      title="No security events recorded for this account."
+                      hint="Sign-ins, failed attempts, password changes and sign-outs appear here."
                     />
-                  </>
-                )}
-              </Card>
+                  )}
+                  {securityEvents.data !== null && securityEvents.data.content.length > 0 && (
+                    <>
+                      <table className="table">
+                        <caption className="sr-only">Account security events</caption>
+                        <thead>
+                          <tr>
+                            <th scope="col">Event</th>
+                            <th scope="col">Client IP</th>
+                            <th scope="col">Detail</th>
+                            <th scope="col">Occurred at</th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {securityEvents.data.content.map((ev) => (
+                            <tr key={ev.id}>
+                              <th scope="row">
+                                <StatusChip status={ev.type} />
+                              </th>
+                              <td>
+                                <code>{ev.clientIp ?? '—'}</code>
+                              </td>
+                              <td>{ev.detail ?? '—'}</td>
+                              <td>{formatDateTime(ev.occurredAt)}</td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                      <Pagination
+                        page={securityEvents.data.page}
+                        totalPages={securityEvents.data.totalPages}
+                        totalElements={securityEvents.data.totalElements}
+                        onChange={setSecurityPage}
+                        busy={securityEvents.loading}
+                      />
+                    </>
+                  )}
+                </Card>
+              )}
             </div>
           )}
         </>

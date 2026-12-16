@@ -265,9 +265,7 @@ public class AttendanceService {
     @Transactional(readOnly = true)
     public List<Employee> exportableEmployees() {
         policy.requireHrOrAdmin(currentEmployee.require(), "export attendance");
-        return employees.findAll().stream()
-                .sorted(Comparator.comparing(Employee::getEmployeeNumber))
-                .toList();
+        return employees.findAllWithDepartmentOrderByEmployeeNumber();
     }
 
     // ------------------------------------------------------------------ internals

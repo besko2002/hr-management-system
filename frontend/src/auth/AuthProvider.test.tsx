@@ -86,4 +86,25 @@ describe('session restore', () => {
       expect(window.localStorage.getItem(TOKEN_KEY)).toBeNull();
     });
   });
+
+  it('calls POST /api/auth/logout with the bearer token before clearing local storage', async () => {
+    writeToken('stored-token');
+    const mock = installFetchMock({
+      'GET /api/employees/me': { body: makeEmployee() },
+      'GET /api/employees/me/team': { body: [] },
+      'POST /api/auth/logout': { status: 204 },
+      ...DASHBOARD_ROUTES,
+    });
+
+    renderApp('/');
+    (await screen.findByRole('button', { name: 'Sign out' })).click();
+
+    expect(await screen.findByRole('heading', { name: 'Sign in' })).toBeInTheDocument();
+    const logoutCalls = mock.callsTo('POST /api/auth/logout');
+    expect(logoutCalls).toHaveLength(1);
+    expect(logoutCalls[0].headers.Authorization).toBe('Bearer stored-token');
+    await waitFor(() => {
+      expect(window.localStorage.getItem(TOKEN_KEY)).toBeNull();
+    });
+  });
 });

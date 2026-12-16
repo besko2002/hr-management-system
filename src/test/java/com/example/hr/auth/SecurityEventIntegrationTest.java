@@ -97,4 +97,71 @@ class SecurityEventIntegrationTest extends AbstractIntegrationTest {
         mvc.perform(get("/actuator/health")).andExpect(status().isOk())
                 .andExpect(jsonPath("$.status").value("UP"));
     }
+
+    @Test
+    void logoutRevokesJwtImmediatelyAndRecordsClientIp() throws Exception {
+        String admin = adminToken();
+        NewEmployee staff = createEmployee(admin, "Logout User", Role.EMPLOYEE, null);
+        String token = login(staff.email(), staff.password());
+
+        getAs(token, "/api/employees/me").andExpect(status().isOk());
+
+        mvc.perform(post("/api/auth/logout")
+                        .header("Authorization", bearer(token))
+                        .with(request -> {
+                            request.setRemoteAddr("198.51.100.42");
+                            return request;
+                        }))
+                .andExpect(status().isNoContent());
+
+        // Token is immediately rejected on the very next request via ActiveEmployeeFilter.
+        getAs(token, "/api/employees/me").andExpect(status().isUnauthorized());
+
+        String loggedIp = jdbc.queryForObject(
+                "select client_ip from security_events where email = ? and type = 'LOGOUT' order by id desc limit 1",
+                String.class, staff.email());
+        assertThat(loggedIp).isEqualTo("198.51.100.42");
+    }
+
+    @Test
+    void changePasswordAndHrResetRecordClientIpAndAreQueryableByHrAdminOnly() throws Exception {
+        String admin = adminToken();
+        NewEmployee staff = createEmployee(admin, "Audit Ip Staff", Role.EMPLOYEE, null);
+        NewEmployee bystander = createEmployee(admin, "Nosy Bystander", Role.EMPLOYEE, null);
+        String staffToken = login(staff.email(), staff.password());
+        String bystanderToken = login(bystander.email(), bystander.password());
+
+        mvc.perform(post("/api/auth/change-password")
+                        .header("Authorization", bearer(staffToken))
+                        .with(request -> {
+                            request.setRemoteAddr("192.0.2.11");
+                            return request;
+                        })
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(json.writeValueAsString(java.util.Map.of(
+                                "currentPassword", staff.password(), "newPassword", "FreshPass@2026"))))
+                .andExpect(status().isOk());
+
+        mvc.perform(post("/api/employees/" + staff.id() + "/reset-password")
+                        .header("Authorization", bearer(admin))
+                        .with(request -> {
+                            request.setRemoteAddr("192.0.2.99");
+                            return request;
+                        })
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(json.writeValueAsString(java.util.Map.of("reason", "Locked out"))))
+                .andExpect(status().isOk());
+
+        // Non-HR receives 403 on the security events console endpoint.
+        getAs(bystanderToken, "/api/audit/security-events").andExpect(status().isForbidden());
+
+        // HR/ADMIN can filter by type and actor and inspect recorded client IPs.
+        var filtered = body(getAs(admin,
+                "/api/audit/security-events?type=PASSWORD_CHANGED&actor=" + staff.email())
+                .andExpect(status().isOk()));
+        assertThat(filtered.path("totalElements").asLong()).isEqualTo(2);
+        List<String> ips = new java.util.ArrayList<>();
+        filtered.path("content").forEach(node -> ips.add(node.path("clientIp").asText()));
+        assertThat(ips).containsExactlyInAnyOrder("192.0.2.11", "192.0.2.99");
+    }
 }

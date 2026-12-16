@@ -215,4 +215,60 @@ describe('reports', () => {
     expect(call.headers.Authorization).toBe(`Bearer ${TOKEN}`);
     expect(saved).toHaveLength(1);
   });
+
+  it('displays department attendance anomaly insights with z-scores and severity', async () => {
+    const user = userEvent.setup();
+    const mock = installFetchMock(
+      reportRoutes({
+        [`GET /api/reports/attendance-summary?year=${String(YEAR)}&month=${String(MONTH)}`]: {
+          body: [{ department: 'Engineering', lateDays: 1, absentDays: 0, overtimeMinutes: 240 }],
+        },
+        [`GET /api/reports/anomalies?year=${String(YEAR)}&month=${String(MONTH)}`]: {
+          body: {
+            year: YEAR,
+            month: MONTH,
+            zScoreThreshold: 2.0,
+            departments: [
+              {
+                department: 'Engineering',
+                employeeCount: 7,
+                meanOvertimeMinutes: 34.29,
+                stdDevOvertimeMinutes: 83.98,
+                meanAbsentDays: 0,
+                stdDevAbsentDays: 0,
+                anomalyCount: 1,
+              },
+            ],
+            anomalies: [
+              {
+                employeeId: 'emp-99',
+                employeeNumber: 'EMP-0099',
+                employeeName: 'Outlier Eng',
+                department: 'Engineering',
+                metric: 'OVERTIME_MINUTES',
+                value: 240,
+                departmentMean: 34.29,
+                departmentStdDev: 83.98,
+                zScore: 2.45,
+                severity: 'MODERATE',
+              },
+            ],
+          },
+        },
+      }),
+    );
+
+    renderApp('/reports');
+    await user.click(await screen.findByRole('tab', { name: 'Attendance summary' }));
+
+    const anomalyTable = await screen.findByRole('table', {
+      name: new RegExp(`Attendance anomalies`, 'i'),
+    });
+    expect(within(anomalyTable).getByText('Outlier Eng')).toBeInTheDocument();
+    expect(within(anomalyTable).getByText('2.45σ')).toBeInTheDocument();
+    expect(within(anomalyTable).getByText('Moderate')).toBeInTheDocument();
+    expect(mock.urlsFor('GET', '/api/reports/anomalies')).toEqual([
+      `/api/reports/anomalies?year=${String(YEAR)}&month=${String(MONTH)}`,
+    ]);
+  });
 });
